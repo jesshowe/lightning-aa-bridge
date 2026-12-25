@@ -29,6 +29,7 @@ These are rendered from the UI code on a PC (no phone or camera connected, so th
 | Energy data as a resizable window next to the camera window | Planned |
 | HD voice (wideband calls) | **Experimental** (Settings > Experimental); depends on the Bluetooth dongle |
 | Vehicle GPS relayed to the phone, so Android Auto navigates with the truck's GPS (or the phone's own GPS, a setting) | Works |
+| Flag button on the control bar (`issue_flag_button=1`): one tap marks the log and saves a snapshot of it to the card | New |
 | Settings > Connections: paired phones, Forget, Reset Bluetooth, Pair a phone (3-minute pairing window) | Works |
 | Read-only root (squashfs) with A/B slots: a bad update or a power cut mid-update falls back to the previous slot | Works (Buildroot image) |
 | Signed over-the-air updates from a server you run, fetched whenever the Pi has a network connection (mine: home Wi-Fi while parked); installed into the other slot and never restarted into automatically (you tap "Restart into" on the Debug page) | Works (Buildroot image) |

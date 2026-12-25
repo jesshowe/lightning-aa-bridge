@@ -189,6 +189,16 @@ int main(int argc, char** argv) {
         { std::vector<int> xs; for (auto& b : pm.buttons()) { CHECK(b.rect.w == 52 && b.rect.h == 52); xs.push_back(b.rect.x); }
           std::sort(xs.begin(), xs.end()); for (size_t i = 1; i < xs.size(); ++i) CHECK(xs[i] - xs[i - 1] == 56 || xs[i] - xs[i - 1] == 56 + 13 + 4);   // 4 px gap, or a separator group
           const Rect hr = handleRect(W, H); CHECK(pm.barRect().x >= hr.x && pm.barRect().x + pm.barRect().w <= hr.x + hr.w); }
+        // ---- "flag an issue": 8 tiles still inside the bar region; one tap -> FlagIssue, a check mark for kFlagMs, further taps ignored meanwhile, then the flag again ----
+        CHECK(!findBtn(pm, ID_FLAG));                                                                                  // off unless configured
+        p7.flag_shown = true; pm.render(c, p7, t); save("bar-flag", c, bg);
+        CHECK(pm.buttons().size() == 8 && pm.barRect().w == barWidth(8, 2) && pm.barRect().x >= 0 && pm.barRect().x + pm.barRect().w <= W);
+        { const Rect hr = handleRect(W, H); CHECK(pm.barRect().x >= hr.x && pm.barRect().x + pm.barRect().w <= hr.x + hr.w);
+          for (size_t i = 0; i < pm.buttons().size(); ++i) for (size_t j = i + 1; j < pm.buttons().size(); ++j) CHECK(!pm.buttons()[i].rect.intersects(pm.buttons()[j].rect)); }
+        CHECK(pm.activate(ID_FLAG, p7).kind == Intent::FlagIssue);
+        p7.flagged_ms = t; pm.noteActivity(t); pm.render(c, p7, t + 50); save("bar-flagged", c, bg);
+        CHECK(pm.activate(ID_FLAG, p7).kind == Intent::None);
+        CHECK(!pm.tick(t + 2900)); CHECK(pm.tick(t + 3001)); pm.render(c, p7, t + 3001); CHECK(pm.activate(ID_FLAG, p7).kind == Intent::FlagIssue);
         CHECK(!findBtn(pm, ID_CAM_FLIP) && !findBtn(pm, ID_CAM_MIRROR));                                               // no Flip / Mirror in the bar
     }
 

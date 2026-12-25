@@ -152,6 +152,7 @@ private:
     void splitCommitLocked(int64_t now);
     // Split divider drag state. split_hold_: keep the phone pane on its placeholder until the phone has re-laid its UI out for the new pane (or gave up).
     bool split_drag_ = false, split_hold_ = false; double split_frac_ = 0.5; int split_edge_ = 0; int64_t split_commit_ms_ = 0; bool split_pending_ = false; int64_t split_render_ms_ = 0;
+    int64_t flagged_ms_ = -1000000; int flag_count_ = 0;                     // "flag an issue" button
     Mode shown_mode_ = Mode::FullCam; int64_t mode_changed_ms_ = -1000000;   // for the mode toast
     std::string build_tag_;                                    // /etc/aa-bridge-build (written by the deploy script)
     void writeStatusLocked();

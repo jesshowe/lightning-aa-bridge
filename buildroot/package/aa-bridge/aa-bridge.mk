@@ -13,7 +13,7 @@ AA_BRIDGE_SUPPORTS_IN_SOURCE_BUILD = NO
 
 define AA_BRIDGE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/aa-bridge $(TARGET_DIR)/usr/local/bin/aa-bridge
-	for s in aa-bridge-setup.sh aa-bridge-health.sh aa-bridge-apwatch.sh aa-bridge-snapshot.sh; do \
+	for s in aa-bridge-setup.sh aa-bridge-health.sh aa-bridge-apwatch.sh aa-bridge-snapshot.sh aa-bridge-flag.sh; do \
 		$(INSTALL) -D -m 0755 $(@D)/scripts/$$s $(TARGET_DIR)/usr/local/bin/$$s; done
 	$(INSTALL) -D -m 0644 $(@D)/systemd/aa-bridge.service $(TARGET_DIR)/usr/lib/systemd/system/aa-bridge.service
 	$(INSTALL) -D -m 0644 $(@D)/systemd/aa-bridge-btmon.service $(TARGET_DIR)/usr/lib/systemd/system/aa-bridge-btmon.service

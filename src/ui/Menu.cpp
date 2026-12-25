@@ -27,7 +27,7 @@ static const Menu::Pal kLight{
     hex(0xFBE3E4), hex(0xB4232A), hex(0xA0585C), hex(0xFFE0E1), hex(0xF6F7F9, 242), hex(0x141A26, 204), hex(0xFFFFFF), hex(0x000000, 110)};
 
 enum Icon { ICON_NONE, ICON_AA, ICON_CAM, ICON_SPLIT, ICON_PIP, ICON_GEAR, ICON_MAX, ICON_CLOSE, ICON_FIT, ICON_FILL, ICON_MIRROR, ICON_FLIP, ICON_ZOOM, ICON_PRECOND, ICON_RESET, ICON_ENERGY,
-            ICON_CHEV, ICON_CHECK, ICON_BANG };
+            ICON_CHEV, ICON_CHECK, ICON_BANG, ICON_FLAG };
 enum Style { ST_BUTTON = 0, ST_SEGMENT, ST_PANE, ST_TILE, ST_CHIP, ST_HEADER, ST_ROW, ST_TOGGLE, ST_DANGER, ST_XBTN, ST_DANGER_SM };   // ST_DANGER_SM: one-line two-tap button inside a list row
 
 int Menu::G(int a1080, int a720) const {
@@ -81,7 +81,9 @@ void Menu::build(const Model& m, int64_t now) {
             {ID_MODE_PIP, ICON_PIP, Mode::Pip, true, false}, {ID_MODE_SPLIT, ICON_SPLIT, Mode::Split, true, false}};
         if (m.energy_shown) bs.push_back({ID_MODE_ENERGY, ICON_ENERGY, Mode::Energy, true, false});
         if (m.precond_shown) bs.push_back({ID_PRECOND, ICON_PRECOND, Mode::FullAA, false, true});
-        bs.push_back({ID_SETTINGS, ICON_GEAR, Mode::FullAA, false, true});
+        const bool flagLit = m.flag_shown && now - m.flagged_ms < kFlagMs; flag_lit_ = flagLit; flagged_ms_ = m.flagged_ms;
+        if (m.flag_shown) bs.push_back({ID_FLAG, flagLit ? ICON_CHECK : ICON_FLAG, Mode::FullAA, false, true});
+        bs.push_back({ID_SETTINGS, ICON_GEAR, Mode::FullAA, false, !m.flag_shown});   // shares the flag's group
         int nsep = 0; for (const auto& b : bs) nsep += b.sepBefore;
         const int bw = barWidth((int)bs.size(), nsep), bx = (W_ - bw) / 2, by = kBarTop;
         bar_ = {bx, by, bw, barHeight()};
@@ -115,7 +117,7 @@ void Menu::build(const Model& m, int64_t now) {
             int x = bx + 1 + kBarPad; const int y = by + 1 + kBarPad;
             for (size_t i = 0; i < bs.size(); ++i) {
                 if (bs[i].sepBefore) { x += kBarSepMargin; bar_divs_.push_back({x, y + (kBarTile - 32) / 2, 1, 32}); x += 1 + kBarSepMargin + kBarGap; }
-                const bool sel = bs[i].id == ID_PRECOND ? m.precond != 0 : (bs[i].isMode && m.mode == bs[i].md);
+                const bool sel = bs[i].id == ID_PRECOND ? m.precond != 0 : bs[i].id == ID_FLAG ? flagLit : (bs[i].isMode && m.mode == bs[i].md);
                 add(bs[i].id, {x, y, kBarTile, kBarTile}, "", 0, sel, true, bs[i].ic, ST_TILE);
                 x += kBarTile + kBarGap;
             }
@@ -492,6 +494,10 @@ void Menu::drawIcon(Canvas& c, int icon, const Rect& area, Color fg, double alph
         c.line(X(0.42), Y(0.30), X(0.60), Y(0.50), std::max(2.0, u * 0.09), col);
         c.line(X(0.60), Y(0.50), X(0.42), Y(0.70), std::max(2.0, u * 0.09), col);
         break;
+    case ICON_FLAG:     // pole + pennant
+        c.fillRoundRect(R(0.24, 0.14, 0.09, 0.74), 0, col);
+        c.fillTriangle(X(0.33), Y(0.16), X(0.33), Y(0.60), X(0.82), Y(0.38), col);
+        break;
     case ICON_CHECK:
         c.line(X(0.20), Y(0.52), X(0.40), Y(0.72), std::max(2.0, u * 0.11), col);
         c.line(X(0.40), Y(0.72), X(0.80), Y(0.30), std::max(2.0, u * 0.11), col);
@@ -863,6 +869,7 @@ Intent Menu::activate(int id, const Model& m) {
     case ID_HANDLE: screen_ = Screen::Home; break;
     case ID_SETTINGS: screen_ = Screen::Settings; break;
     case ID_PRECOND: it.kind = Intent::SetPrecond; it.i = m.precond ? 0 : 1; if (screen_ == Screen::Hidden) screen_ = Screen::Home; break;   // the bar stays up a moment so the new state is seen
+    case ID_FLAG: if (!flag_lit_) it.kind = Intent::FlagIssue; if (screen_ == Screen::Hidden) screen_ = Screen::Home; break;   // the bar stays up so the check mark is seen
     case ID_CLOSE: screen_ = Screen::Hidden; break;
     case ID_BACK: screen_ = (screen_ == Screen::Debug || screen_ == Screen::Experimental || screen_ == Screen::Connections) ? Screen::Settings : Screen::Hidden; break;
     case ID_DEBUG: screen_ = Screen::Debug; it.kind = Intent::OpenDebug; break;
@@ -934,6 +941,7 @@ bool Menu::tick(int64_t now) {
     // Settings / Experimental / Connections / Debug never time out.
     if (screen_ == Screen::Home && !fullPage(mode_) && now - last_activity_ > kAwakeMs) { screen_ = Screen::Hidden; changed = true; }
     if (screen_ == Screen::Hidden && !fullPage(mode_) && awakeAt(now) != last_awake_) changed = true;
+    if (flag_lit_ && now - flagged_ms_ >= kFlagMs) { flag_lit_ = false; changed = true; }
     if (arm_id_ && now - arm_t_ >= 3000) { arm_id_ = 0; changed = true; }
     else if (arm_id_ && (screen_ == Screen::Debug || screen_ == Screen::Connections) && now - arm_draw_ >= 100) { arm_draw_ = now; changed = true; }   // the countdown line along the armed button
     if (screen_ == Screen::Connections && pair_until_ > 0 && std::max<int64_t>(0, (pair_until_ - now + 999) / 1000) != pair_shown_s_) changed = true;   // "Visible for pairing: m:ss left"

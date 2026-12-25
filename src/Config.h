@@ -66,6 +66,7 @@ struct Config {
     // STAGED (default 0 = not shown): a "precondition battery for fast charging" toggle on the pill. Nothing is sent to the vehicle yet - the real trigger message has to be
     // captured from Google Maps first. With 1 the button appears and its on/off state is tracked and logged.
     bool precondition_button   = false;
+    bool issue_flag_button     = false;   // a flag button on the control bar: one tap marks the log and keeps a snapshot of it (scripts/aa-bridge-flag.sh)
     bool obd_enable            = false;   // OBD-II poller (vLinker FS on USB serial) + the Energy page in the strip (beta)
     std::string obd_port;                 // serial device; empty = first /dev/serial/by-id/*
     int  obd_baud              = 115200;
@@ -249,6 +250,7 @@ struct Config {
             else if (key == "camera_device") c.camera_device = val;
             else if (key == "camera_fps") c.camera_fps = std::stoi(val);
             else if (key == "split_probe_s") c.split_probe_s = std::stoi(val);
+            else if (key == "issue_flag_button") c.issue_flag_button = (val == "1" || val == "true");
             else if (key == "precondition_button") c.precondition_button = (val == "1" || val == "true");
             else if (key == "obd_enable") c.obd_enable = (val == "1" || val == "true");
             else if (key == "obd_port") c.obd_port = val;

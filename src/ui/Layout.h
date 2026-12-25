@@ -107,14 +107,14 @@ inline Layout shifted(Layout L, int dx, int dy) {
 
 // Top-centre control bar (design "combined", identical at every geometry: 52 px tiles are a touch-target size, not a layout size).
 // Panel: 1 px border + 6 px padding, tiles 52x52 with 4 px gaps, group separators 1 px wide with 6 px margins. Top edge 12 px below the window top.
-constexpr int kBarTile = 52, kBarPad = 6, kBarGap = 4, kBarSepMargin = 6, kBarTop = 12, kBarMaxTiles = 7, kBarMaxSeps = 2;
+constexpr int kBarTile = 52, kBarPad = 6, kBarGap = 4, kBarSepMargin = 6, kBarTop = 12, kBarMaxTiles = 8, kBarMaxSeps = 2;
 inline int barWidth(int tiles, int seps) { return 2 + 2 * kBarPad + kBarTile * tiles + (1 + 2 * kBarSepMargin) * seps + kBarGap * (tiles + seps - 1); }
 inline int barHeight() { return kBarTile + 2 * kBarPad + 2; }
 // Fixed region (output px) the control bar always lies in, so the small overlay layer that carries it over live Android Auto never needs renegotiation.
 // Its SIZE is a constant (the compositor sizes its layer from it with the full frame size); only the position follows the window width.
 inline Rect handleRect(int W, int H) {
     (void)H;
-    const int w = (barWidth(kBarMaxTiles, kBarMaxSeps) + 5) & ~1, h = (kBarTop + barHeight() + 3) & ~1;   // 436 -> 440 x 80
+    const int w = (barWidth(kBarMaxTiles, kBarMaxSeps) + 5) & ~1, h = (kBarTop + barHeight() + 3) & ~1;   // 492 -> 496 x 80
     return {((W - w) / 2) & ~1, 0, w, h};
 }
 

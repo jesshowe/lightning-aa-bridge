@@ -345,6 +345,7 @@ Model UiController::modelLocked() const {
                         {"Sent to phone", std::to_string(sent_driving_ < 0 ? 0 : sent_driving_) + (sent_night_ == 1 ? " / night" : " / day")}};
     }
     m.energy_shown = cfg_.obd_enable; if (m.energy_shown) fillEnergyLocked(m);
+    m.flag_shown = cfg_.issue_flag_button; m.flagged_ms = flagged_ms_;
     m.precond_shown = cfg_.precondition_button; m.precond = precond_; m.base_art = comp_->baseArt(); m.pip_corners = cfg_.pip_corners; m.corner_restore = cfg_.pip_corner_restore && comp_->uiBlender(); m.pip_dragging = pipd_ == PipDrag::Dragging || pinch_ != Pinch::None;   // window moving/resizing: no corner covers (they would trail)
     m.mode = mode_; m.prefs = prefs_; m.phone = phone_; m.camera = camera_; m.moving = moving_; m.layout = layout_;
     m.status = std::string(phone_ ? "Phone connected" : "No phone") + "  |  " + (camera_ ? "Camera OK" : "No camera");
@@ -846,6 +847,11 @@ void UiController::applyIntentLocked(const Intent& it) {
             if (precond_sink_) precond_sink_(precond_ != 0);
         }
         break;
+    case Intent::FlagIssue: {   // a marker line for the log reader + a snapshot of the logs on the card (in the background, low priority)
+        flagged_ms_ = nowMs(); ++flag_count_;
+        std::cout << "[Ui] ISSUE FLAGGED #" << flag_count_ << " by the user (mode " << (int)mode_ << "): saving a log snapshot" << std::endl;
+        (void)::system(("nice -n 19 /usr/local/bin/aa-bridge-flag.sh " + std::to_string(flag_count_) + " < /dev/null &").c_str());
+        break; }
     case Intent::SysRestart:
         std::cout << "[Ui] USER REQUESTED: restart the bridge service (Debug page)" << std::endl;
         (void)::system("sync; (sleep 0.3; systemctl restart aa-bridge) > /dev/null 2>&1 &");

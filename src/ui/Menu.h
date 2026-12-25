@@ -3,7 +3,7 @@
 // Intents it returns.
 //
 // What is on screen (all inside the visible window). Design: flat navy pages, 52 px bar tiles, Ford-style layout.
-//   * top centre:  the control bar, icon-only 52x52 tiles: modes (Android, Camera, Window, Split, Energy) | Precondition | Settings. It appears on any
+//   * top centre:  the control bar, icon-only 52x52 tiles: modes (Android, Camera, Window, Split, Energy) | Precondition | Flag, Settings. It appears on any
 //                  touch and hides kAwakeMs after the last one (it stays up on the device-owned full pages: full-screen camera, Energy).
 //   * full-screen camera: a bottom bar with the camera controls (Fit/Fill, Mirror, Flip | Reset view).
 //   * camera window (PiP): Max / Close buttons in the pane's bottom-right corner. Tapping the body does nothing.
@@ -47,6 +47,7 @@ enum Id : int {
     ID_CONNECTIONS = 178,                                               // Settings header: open Screen::Connections
     ID_BT_FORGET0 = 180,                                                // Connections: "Forget" on bonded phone row 0..3 (two taps within 3 s)
     ID_BT_RESET = 184,                                                  // Connections: Reset Bluetooth (two taps within 3 s)
+    ID_FLAG = 190,                                                      // control bar: "flag an issue" (one tap): marks the log and saves a snapshot of it
     ID_BT_PAIR = 185,                                                   // Connections: "Pair a phone" (one tap): opens the phone radio's pairing window
 };
 
@@ -64,6 +65,8 @@ struct Model {
     bool base_art = false;                // the Android Auto splash is the video base layer (not painted here, no hole for the camera)
     bool precond_shown = false;           // the control bar carries the battery-preconditioning toggle (staged feature, config precondition_button)
     int precond = 0;                      // 0 off, 1 on (requested; never saved: always off after a restart)
+    bool flag_shown = false;              // the control bar carries the "flag an issue" button (config issue_flag_button)
+    int64_t flagged_ms = -1000000;        // when an issue was last flagged: the tile shows a check mark for kFlagMs
     bool energy_shown = false;            // the control bar carries the Energy (vehicle data) page button (config obd_enable)
     struct EnergyRow { std::string label, value, unit; int level = 0; };   // level: 0 normal, 1 accent (regen / active), 2 warning, -1 stale (dash)
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (kW, mi/kWh)
@@ -98,7 +101,7 @@ struct Intent {
     enum Kind { None, SetMode, SetStart, SetStartSettings, SetStartLast, SetCorner, SetSize, SetSplit, SetAutoCam,
                 SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SysApplyUpdate, SetTheme, SetSplitDrag,
                 SetExpHdCalling, SetExpHwDecode, SetExpHomeWifi, SetGpsSource, SetExpWakeZone, SetExpSplitCover, SetExpHwEncode,
-                BtForget, BtReset, BtPair } kind = None;
+                BtForget, BtReset, BtPair, FlagIssue } kind = None;
     int i = 0;                            // mode / corner / size enum value, or bool; BtForget: index into Model::bt_phones
     double d = 0;                         // split ratio
 };
@@ -123,6 +126,7 @@ public:
     // Any touch anywhere calls this. The control bar and the camera-window buttons are only on screen for kAwakeMs after the last touch (the touch itself
     // still goes to the phone / camera as usual). Returns true when this touch just woke something that needs drawing.
     static constexpr int64_t kAwakeMs = 4000;
+    static constexpr int64_t kFlagMs = 3000;                     // the flag tile confirms for this long; taps meanwhile are ignored
     bool awakeAt(int64_t t) const { return t - last_activity_ < kAwakeMs; }
     static bool page(Screen s) { return s == Screen::Settings || s == Screen::Debug || s == Screen::Experimental || s == Screen::Connections; }   // the flat full-window pages
     static bool fullPage(Mode m) { return m == Mode::FullCam || m == Mode::Energy; }   // device-owned full screens: the control bar stays open on its own
@@ -168,6 +172,7 @@ private:
     Mode mode_ = Mode::FullCam;                                 // from the last build (tick() needs to know if the bar is persistent)
     int page_bottom_ = 0;
     int64_t pair_until_ = 0; int64_t pair_shown_s_ = -1;   // Connections: pairing window end / the seconds left last drawn (the countdown redraws once a second)
+    bool flag_lit_ = false; int64_t flagged_ms_ = -1000000;      // the flag tile was last drawn confirming (tick() redraws it when that ends)
     Rect bar_; std::vector<Rect> bar_divs_;        // control bar panel and its 1x32 group separators
     std::vector<Widget> widgets_;
     std::vector<std::pair<Rect, std::string>> labels_;
