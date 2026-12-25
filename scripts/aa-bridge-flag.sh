@@ -16,7 +16,8 @@ tail -c 4000000 "$LOGDIR/aa-bridge.log" > "$O/aa-bridge.log" 2>/dev/null
 tail -c 200000 "$LOGDIR/aa-bridge-health.log" > "$O/health.log" 2>/dev/null
 b=$(ls -t "$LOGDIR"/aa-bridge-btmon-* 2>/dev/null | head -1); [ -n "$b" ] && tail -c 4000000 "$b" > "$O/$(basename "$b").tail"
 timeout 20 journalctl -b -n 3000 -o short-monotonic --no-pager > "$O/journal.txt" 2>/dev/null
-tar czf "$D/out.tgz" -C "$D" "$NAME" && cp "$D/out.tgz" "$LOGDIR/.$NAME.tmp" && mv "$LOGDIR/.$NAME.tmp" "$LOGDIR/$NAME.tgz" || exit 1
+# (busybox tar has no -z)
+tar cf - -C "$D" "$NAME" | gzip -c > "$D/out.tgz" && [ "$(stat -c %s "$D/out.tgz")" -gt 200 ] && cp "$D/out.tgz" "$LOGDIR/.$NAME.tmp" && mv "$LOGDIR/.$NAME.tmp" "$LOGDIR/$NAME.tgz" || exit 1
 sync "$LOGDIR/$NAME.tgz" "$LOGDIR" "$LOGDIR/aa-bridge.log" 2>/dev/null
 ls -t "$LOGDIR"/aa-bridge-flag-*.tgz | tail -n +21 | while read -r f; do rm -f "$f" "$f.sent"; done
 echo "[flag] #$N saved: $LOGDIR/$NAME.tgz ($(stat -c %s "$LOGDIR/$NAME.tgz") bytes)"
