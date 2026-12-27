@@ -25,8 +25,55 @@
 #include <map>
 #include <set>
 #include <vector>
+#include <chrono>
+#include <cstdint>
 
 #define LOG(x) do { std::cout << "[Bt] " << x << std::endl; } while (0)
+namespace {
+// Set a Bluetooth adapter's device class through the kernel management socket.
+// Replaces btmgmt, which hangs without a terminal. Needs root.
+// Returns 0 on success, a positive mgmt status if rejected, or -errno.
+int setBtDeviceClass(uint16_t index, uint8_t major, uint8_t minor) {
+    struct HciAddr { sa_family_t family; uint16_t dev; uint16_t channel; };
+    constexpr int kProtoHci = 1;             // BTPROTO_HCI
+    constexpr uint16_t kDevNone = 0xffff, kControl = 3, kSetDevClass = 0x000e;
+
+    const int fd = ::socket(AF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, kProtoHci);
+    if (fd < 0) return -errno;
+    auto done = [fd](int rc) { ::close(fd); return rc; };
+
+    const HciAddr addr{AF_BLUETOOTH, kDevNone, kControl};
+    if (::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) < 0) return done(-errno);
+
+    // opcode, index, length (little endian), then major and minor.
+    // The kernel wants minor already shifted past the two format bits.
+    const uint8_t req[8] = {kSetDevClass & 0xff, kSetDevClass >> 8,
+                            static_cast<uint8_t>(index & 0xff), static_cast<uint8_t>(index >> 8),
+                            2, 0, major, static_cast<uint8_t>(minor << 2)};
+    if (::write(fd, req, sizeof req) != static_cast<ssize_t>(sizeof req)) return done(errno ? -errno : -EIO);
+
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(3);
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (left <= 0) return done(-ETIMEDOUT);
+        pollfd p{fd, POLLIN, 0};
+        const int n = ::poll(&p, 1, static_cast<int>(left));
+        if (n < 0) { if (errno == EINTR) continue; return done(-errno); }
+        if (n == 0) return done(-ETIMEDOUT);
+
+        uint8_t b[512];
+        const ssize_t len = ::read(fd, b, sizeof b);
+        if (len < 0) { if (errno == EINTR) continue; return done(-errno); }
+        if (len < 9) continue;
+        auto le16 = [&b](int i) { return static_cast<uint16_t>(b[i] | (b[i + 1] << 8)); };
+        const uint16_t event = le16(0);      // 1 = command complete, 2 = command status
+        if ((event == 1 || event == 2) && le16(2) == index && le16(6) == kSetDevClass) return done(b[8]);
+    }
+}
+}  // namespace
+
+
 
 namespace btboot {
 static void putVarint(std::string& s, uint64_t v) { while (v >= 0x80) { s.push_back((char)(v | 0x80)); v >>= 7; } s.push_back((char)v); }
@@ -628,7 +675,7 @@ private:
         setProp(d, "org.bluez.Adapter1", "DiscoverableTimeout", g_variant_new_uint32(0));
         const std::string idx = dongle_.substr(dongle_.rfind("hci") + 3);
         // bounded: btmgmt hung here on most boots, so the vehicle side never came up
-        std::string cmd = "timeout 5 btmgmt --index " + idx + " class 2 3 >/dev/null 2>&1 </dev/null"; int rc = ::system(cmd.c_str());        // look like a smartphone to the vehicle
+        const int rc = setBtDeviceClass(static_cast<uint16_t>(std::atoi(idx.c_str() + (idx.rfind("hci", 0) == 0 ? 3 : 0))), 2, 3);  // phone, smartphone
         LOG("call bridge: dongle " << dongle_ << " (" << va << ") named '" << cfg_.bt_call_name << "', " << paired << " paired vehicle(s), " << (disc ? "VISIBLE for pairing" : "hidden") << ", class cmd rc=" << rc << "; phone adapter " << ad_ << " (" << pa << ")");
         if (cfg_.bt_call_sco_route) for (const std::string& p : {ad_, dongle_}) { std::string why; int id = atoi(p.substr(p.rfind("hci") + 3).c_str()); bool ok = btcall::routeScoToHci(id, &why); LOG("call bridge: SCO routing " << p << ": " << why << (ok ? "" : " (call audio may be silent)")); }
         registerHfp("/aabridge/hfphf", kHfpHf, "Hands-Free unit");
