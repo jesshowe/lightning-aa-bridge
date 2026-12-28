@@ -2,6 +2,7 @@
 #include "UiController.h"
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
@@ -115,10 +116,8 @@ void UiController::start() {
     run_ = true;
     { std::lock_guard<std::mutex> l(m_); applyLocked(); }       // starts asleep: no pill until the first touch
     thread_ = std::thread([this] { loop(); });
-    if (splash_gif_.load("/etc/aa-bridge/splash.gif")) {       // optional animated "waiting for phone" splash
-        splash_run_ = true;
-        splash_thr_ = std::thread([this] { splashLoop(); });
-    }
+    splash_run_ = true;
+    splash_thr_ = std::thread([this] { splashLoop(); });        // optional animated splash; loads its GIF itself so start-up never waits for it
 }
 
 void UiController::stop() {
@@ -395,7 +394,7 @@ void UiController::updateBaseLocked() {
     if (!comp_->baseArt()) return;
     const Pane& p = layout_.phone;
     const bool art = p.visible && !p.live && !p.rect.empty() && !(split_drag_ && mode_ == Mode::Split);   // during a divider drag the overlay draws flat boxes; the base stays a plain frame (no per-step work)
-    if (art && splash_gif_.loaded()) return;          // animated splash is driven by splashLoop(); leave the base to it
+    if (art && splash_ready_) return;          // animated splash is driven by splashLoop(); leave the base to it
     const std::array<int, 7> key = {art ? 1 : 0, art ? p.rect.x : 0, art ? p.rect.y : 0, art ? p.rect.w : 0, art ? p.rect.h : 0, vx_, vy_};
     if (base_key_valid_ && key == base_key_) return;
     base_key_ = key; base_key_valid_ = true;
@@ -413,57 +412,72 @@ void UiController::updateBaseLocked() {
     comp_->setBaseI420(f.data());
 }
 
-// Animated splash driver: while the phone pane is wanted but not live and a GIF is loaded, push the current
-// frame to the base layer at ~16 fps. The expensive scale/blend happens OUTSIDE m_ (only the pane geometry
-// is read under the lock), so this never stalls the UI thread.
+// Animated splash driver (own thread). Decodes /etc/aa-bridge/splash.gif, renders EVERY frame for the current pane at low priority, and only then
+// starts playing, so playback is one memcpy per frame. Until it is ready, or if anything fails, the built-in picture stays up.
 void UiController::splashLoop() {
     using namespace std::chrono;
     const int W = cfg_.video_width, H = cfg_.video_height;
-    while (splash_run_.load()) {
-        int x = 0, y = 0, w = 0, h = 0; bool active = false;
-        {
-            std::lock_guard<std::mutex> l(m_);
-            if (comp_->baseArt() && splash_gif_.loaded()) {
-                const Pane& p = layout_.phone;
-                const bool art = p.visible && !p.live && !p.rect.empty() && !(split_drag_ && mode_ == Mode::Split);
-                if (art) {
-                    active = true;
-                    x = (vx_ + p.rect.x) & ~1; y = (vy_ + p.rect.y) & ~1;
-                    w = std::min(p.rect.w & ~1, W - x); h = std::min(p.rect.h & ~1, H - y);
-                }
-            }
+    const char* env = std::getenv("AA_SPLASH_GIF");              // bench override
+    auto nowMs = [] { return (int64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count(); };
+    auto nap = [this](int ms) { while (ms > 0 && splash_run_) { const int d = std::min(ms, 100); std::this_thread::sleep_for(milliseconds(d)); ms -= d; } };
+    struct Geo { int x = -1, y = -1, w = -1, h = -1; bool operator==(const Geo& o) const { return x == o.x && y == o.y && w == o.w && h == o.h; } };
+    // Is the pane waiting for a picture, and where? Call with m_ held.
+    auto paneLocked = [&](Geo& g) {
+        const Pane& p = layout_.phone;
+        if (!comp_->baseArt() || !p.visible || p.live || p.rect.empty() || (split_drag_ && mode_ == Mode::Split)) return false;
+        g.x = (vx_ + p.rect.x) & ~1; g.y = (vy_ + p.rect.y) & ~1;
+        g.w = std::min(p.rect.w & ~1, W - g.x); g.h = std::min(p.rect.h & ~1, H - g.y);
+        return g.w > 0 && g.h > 0;
+    };
+    try {
+        setpriority(PRIO_PROCESS, 0, 10);                       // Linux: this thread only; the render helpers below inherit it
+        if (!splash_gif_.load(env ? env : "/etc/aa-bridge/splash.gif")) return;
+        const int n = splash_gif_.frameCount();
+        const size_t bytes = (size_t)W * H * 3 / 2;
+        if ((long long)bytes * n > 1536LL * 1024 * 1024) {
+            std::cerr << "[Splash] " << n << " frames need " << ((bytes * n) >> 20) << " MB at " << W << "x" << H << " (limit 1536 MB): use fewer frames. Ignoring." << std::endl;
+            return;
         }
-        try { if (active && w > 0 && h > 0) {
-            // Rebuild the cache if the pane geometry changed (first use, or a layout/window change).
-            if (x != splash_cx_ || y != splash_cy_ || w != splash_cw_ || h != splash_ch_) {
-                splash_cache_.assign(splash_gif_.frameCount(), {});
-                splash_cx_ = x; splash_cy_ = y; splash_cw_ = w; splash_ch_ = h;
+        std::vector<std::vector<uint8_t>> cache;
+        Geo have; int done = 0, last = -1; int64_t t0 = 0, spent = 0;
+        while (splash_run_) {
+            Geo g; bool active;
+            { std::lock_guard<std::mutex> l(m_); active = paneLocked(g); }
+            if (!active) { last = -1; nap(100); continue; }      // phone is live (or no pane): no work at all
+            if (!(g == have)) {                                  // first use, or the layout / window changed: back to the still picture, render again
+                splash_ready_ = false; have = g; done = 0; last = -1; spent = 0;
+                setpriority(PRIO_PROCESS, 0, 10);
+                std::lock_guard<std::mutex> l(m_); base_key_valid_ = false; updateBaseLocked();
             }
-            const int64_t now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-            const int idx = splash_gif_.indexAt(now);
-            std::vector<uint8_t>& cf = splash_cache_[idx];
-            if (cf.empty()) {                                   // render this frame ONCE (scale + RGBA->I420); afterwards it's a cheap copy
-                const uint8_t* fr = splash_gif_.frameByIndex(idx);
-                if (fr) {
-                    Bitmap bm; bm.w = splash_gif_.w(); bm.h = splash_gif_.h();
-                    bm.rgba.assign(fr, fr + (size_t)bm.w * bm.h * 4);
-                    std::vector<uint8_t> px = scaleCover(bm, w, h);
-                    std::vector<uint8_t> f((size_t)W * H * 3 / 2, 128);
-                    std::fill(f.begin(), f.begin() + (size_t)W * H, 16);
-                    YuvaLayer::fromRgba(px.data(), w, h, x, y).blendInto(
-                        f.data(), W,
-                        f.data() + (size_t)W * H, W / 2,
-                        f.data() + (size_t)W * H + (size_t)(W / 2) * (H / 2), W / 2, W, H);
-                    cf = std::move(f);
-                }
+            if (done < n) {
+                const int64_t b0 = nowMs();
+                const int batch = std::min(3, n - done);         // leaves a core for the encoder
+                if (cache.empty()) cache.resize((size_t)n);
+                for (int i = 0; i < batch; ++i) cache[(size_t)(done + i)].resize(bytes);
+                std::atomic<bool> ok{true}; std::vector<std::thread> th; th.reserve((size_t)batch);
+                auto work = [&](int k) { try { if (!splash_gif_.renderI420(k, g.x, g.y, g.w, g.h, W, H, cache[(size_t)k].data())) ok = false; } catch (...) { ok = false; } };
+                try { for (int i = 1; i < batch; ++i) th.emplace_back(work, done + i); } catch (...) { ok = false; }
+                work(done);
+                for (auto& t : th) t.join();
+                if (!ok) { std::cerr << "[Splash] rendering failed; splash disabled" << std::endl; return; }
+                done += batch; spent += nowMs() - b0;
+                if (done < n) continue;
+                std::cerr << "[Splash] ready: " << n << " frames rendered at " << g.w << "x" << g.h << " in " << spent << " ms" << std::endl;
+                setpriority(PRIO_PROCESS, 0, 0);
+                splash_ready_ = true;
             }
-            if (!cf.empty()) {
-                comp_->setBaseI420(cf.data());                  // cheap: push the pre-rendered frame
-                { std::lock_guard<std::mutex> l(m_); base_key_valid_ = false; }   // make the static path redraw once the gif stops
+            if (last < 0) t0 = nowMs();                          // always start from the first frame
+            const int64_t t = nowMs() - t0;
+            const int idx = splash_gif_.indexAt(t);
+            if (idx != last) {
+                std::lock_guard<std::mutex> l(m_); Geo c;
+                if (!paneLocked(c) || !(c == have)) continue;    // changed meanwhile: never draw over the new layout
+                comp_->setBaseI420(cache[(size_t)idx].data()); base_key_valid_ = false; last = idx;
             }
-        } } catch (...) {}   // a splash frame must never crash the bridge
-        std::this_thread::sleep_for(milliseconds(active ? 33 : 250));   // ~30 fps push; cached frames are a memcpy
-    }
+            std::this_thread::sleep_for(milliseconds(std::min(100, splash_gif_.msToNext(nowMs() - t0))));
+        }
+    } catch (const std::exception& e) { splash_ready_ = false; std::cerr << "[Splash] stopped: " << e.what() << std::endl; }
+    catch (...) { splash_ready_ = false; std::cerr << "[Splash] stopped" << std::endl; }
 }
 
 // Split reshape: the phone is asked (UpdateUiConfig) to lay its UI out for the 16:9 top pane. Until it replies the pane shows the scaled whole picture (fallback).

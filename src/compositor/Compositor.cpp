@@ -22,6 +22,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <memory>
 #include <string>
@@ -230,6 +231,7 @@ public:
           if (i420) base_frame_.assign(i420, i420 + n);
           else { base_frame_.assign(n, 128); std::fill(base_frame_.begin(), base_frame_.begin() + (size_t)config_.video_width * config_.video_height, 16); }   // black in limited range
           base_dirty_ = true; }
+        base_cv_.notify_one();
     }
     // The picture only changes when the layout does; it is pushed on a change and every second after that (a buffer is valid for 5 s: a newer one supersedes it).
     void baseLoop() {
@@ -245,7 +247,7 @@ public:
                 GST_BUFFER_DURATION(buf) = 5 * GST_SECOND;
                 gst_app_src_push_buffer(GST_APP_SRC(base_src_), buf);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            std::unique_lock<std::mutex> l(base_m_); base_cv_.wait_for(l, std::chrono::milliseconds(40), [this] { return base_dirty_ || !base_run_; });   // a new picture goes out at once
         }
     }
 
@@ -914,7 +916,7 @@ private:
     bool round_ = false;                        // PiP corners rounded: camera pad is A420 with a mask, mixer output is A420
     std::atomic<int> cam_dst_w_{0}, cam_radius_{0};   // current camera window width / corner radius in output px (from the layout)
     bool base_art_ = false; GstElement* base_src_ = nullptr; std::atomic<bool> base_run_{false}; std::thread base_thr_;
-    std::mutex base_m_; std::vector<uint8_t> base_frame_; bool base_dirty_ = false; int64_t base_push_ms_ = 0;
+    std::mutex base_m_; std::condition_variable base_cv_; std::vector<uint8_t> base_frame_; bool base_dirty_ = false; int64_t base_push_ms_ = 0;
     std::mutex cr_m_; CornerState cr_;
     std::mutex blend_m_; std::shared_ptr<const ui::YuvaLayer> blend_panel_, blend_handle_; int handle_x_ = 0, handle_y_ = 0;
     std::atomic<bool> camera_visible_;

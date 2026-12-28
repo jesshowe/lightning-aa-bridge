@@ -215,8 +215,7 @@ private:
     std::thread splash_thr_;
     std::atomic<bool> splash_run_{false};
     void splashLoop();
-    std::vector<std::vector<uint8_t>> splash_cache_;   // pre-rendered full-frame I420 per gif frame (keyed by the geometry below)
-    int splash_cx_ = -1, splash_cy_ = -1, splash_cw_ = -1, splash_ch_ = -1;
+    std::atomic<bool> splash_ready_{false};              // every frame is rendered: splashLoop() owns the base layer while the pane has no live picture
 };
 
 }  // namespace ui

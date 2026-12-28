@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(aa-bridge VERSION 0.1.0 LANGUAGES CXX)
 
+# Without this a plain "cmake -S . -B build" compiles with no optimisation at all (the per-pixel code is ~7x slower).
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(AA_BRIDGE_DEBUG_SENSORS "Debug page can simulate vehicle sensor values (gear, driving status) for bench testing (bench/test builds only; never in a vehicle build)" OFF)
 if(AA_BRIDGE_DEBUG_SENSORS)
   add_compile_definitions(AA_BRIDGE_DEBUG_SENSORS=1)

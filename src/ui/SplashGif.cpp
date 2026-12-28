@@ -1,4 +1,9 @@
 #include "SplashGif.h"
+#include "Placeholder.h"
+#include "../compositor/UiBlend.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 // The stb_image *implementation* lives in Placeholder.cpp (with STBI_ONLY_GIF added). Here we use only
 // the declarations.
 #include "third_party/stb_image.h"
@@ -108,6 +113,55 @@ int SplashGif::indexAt(int64_t now_ms) const {
 const uint8_t* SplashGif::frameByIndex(int idx) const {
     if (!data_ || idx < 0 || idx >= z_) return nullptr;
     return data_ + (size_t)idx * w_ * h_ * 4;
+}
+
+int SplashGif::msToNext(int64_t now_ms) const {
+    if (!data_ || z_ < 1) return 1000;
+    const int64_t t = ((now_ms % total_ms_) + total_ms_) % total_ms_;
+    int64_t acc = 0;
+    for (int i = 0; i < z_; ++i) { acc += delays_ms_[i]; if (t < acc) return (int)std::max<int64_t>(1, acc - t); }
+    return 1;
+}
+
+bool SplashGif::renderI420(int idx, int x, int y, int w, int h, int W, int H, uint8_t* out) const {
+    const uint8_t* src = frameByIndex(idx);
+    if (!src || !out || w <= 0 || h <= 0) return false;
+    std::vector<uint8_t> px;
+    const double s = std::max((double)w / w_, (double)h / h_);              // source -> pane scale (cover)
+    if (s < 0.6) {                                                         // strong shrink: average the source box
+        Bitmap bm; bm.w = w_; bm.h = h_; bm.rgba.assign(src, src + (size_t)w_ * h_ * 4);
+        px = scaleCover(bm, w, h);
+    } else {                                                               // bilinear, 8-bit fixed-point weights
+        px.resize((size_t)w * h * 4);
+        const double sx0 = (w_ - w / s) / 2.0, sy0 = (h_ - h / s) / 2.0;
+        struct Tap { int a, b, t; };
+        auto taps = [s](int n, double o, int lim) {
+            std::vector<Tap> v((size_t)n);
+            for (int i = 0; i < n; ++i) {
+                const double f = o + (i + 0.5) / s - 0.5; const int k = (int)std::floor(f);
+                v[(size_t)i] = {std::clamp(k, 0, lim - 1), std::clamp(k + 1, 0, lim - 1), (int)std::lround((f - k) * 256)};
+            }
+            return v;
+        };
+        const std::vector<Tap> cx = taps(w, sx0, w_), cy = taps(h, sy0, h_);
+        for (int j = 0; j < h; ++j) {
+            const Tap& r = cy[(size_t)j];
+            const uint8_t* p0 = src + (size_t)r.a * w_ * 4; const uint8_t* p1 = src + (size_t)r.b * w_ * 4;
+            uint8_t* o = &px[(size_t)j * w * 4];
+            for (int i = 0; i < w; ++i, o += 4) {
+                const Tap& c = cx[(size_t)i]; const int a = c.a * 4, b = c.b * 4;
+                for (int k = 0; k < 3; ++k) {
+                    const int top = p0[a + k] * (256 - c.t) + p0[b + k] * c.t, bot = p1[a + k] * (256 - c.t) + p1[b + k] * c.t;
+                    o[k] = (uint8_t)((top * (256 - r.t) + bot * r.t + 32768) >> 16);
+                }
+                o[3] = 255;
+            }
+        }
+    }
+    const size_t n = (size_t)W * H;
+    std::memset(out, 16, n); std::memset(out + n, 128, n / 2);             // black, limited range
+    YuvaLayer::fromRgba(px.data(), w, h, x, y).blendInto(out, W, out + n, W / 2, out + n + (size_t)(W / 2) * (H / 2), W / 2, W, H);
+    return true;
 }
 
 const uint8_t* SplashGif::frameAt(int64_t now_ms) const {

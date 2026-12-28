@@ -34,6 +34,11 @@ public:
     // pre-render cache so the heavy scale+convert happens once per frame, not once per displayed tick.
     int indexAt(int64_t now_ms) const;
     const uint8_t* frameByIndex(int idx) const;
+    // Milliseconds from now_ms until the next frame is due (>= 1).
+    int msToNext(int64_t now_ms) const;
+    // Frame idx scaled to cover the w*h pane at (x,y) of a W*H I420 picture, black elsewhere. out must hold W*H*3/2 bytes.
+    // Thread-safe (reads only). x, y, w, h even and inside the picture. false if there is no such frame.
+    bool renderI420(int idx, int x, int y, int w, int h, int W, int H, uint8_t* out) const;
 
 private:
     unsigned char* data_ = nullptr;   // all z_ frames, contiguous straight-RGBA (owned; freed with stbi_image_free)
