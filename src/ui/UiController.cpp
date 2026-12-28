@@ -258,6 +258,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
         row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
         m.energy_link = "OBD: charging view, " + std::to_string(s.replies) + " replies";
+        if (s.vehicle != obd::VEH_UNKNOWN) m.energy_link += std::string(" \xc2\xb7 ") + obd::vehicleName(s.vehicle);
         return;
     }
     // big tiles

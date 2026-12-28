@@ -349,7 +349,7 @@ struct Poller::Impl {
         if (!selectModule("7E0")) return;                 // PCM answers Mode 09; sets ATSH/ATCRA + flow control for the multi-frame reply
         if (!elm.command("ATH0", r, 400, opt.log_raw, opt.log_prefix)) return;
         const bool ok = elm.command("0902", r, 1500, opt.log_raw, opt.log_prefix);
-        elm.command("ATH1", r, 400, opt.log_raw, opt.log_prefix);   // restore headers whatever happened
+        std::string ack; elm.command("ATH1", ack, 400, opt.log_raw, opt.log_prefix);   // restore headers whatever happened (its own buffer: r holds the VIN)
         if (!ok) return;
         const std::string vin = parseVin(r);
         const int veh = vehicleFromVin(vin);
@@ -357,17 +357,17 @@ struct Poller::Impl {
         log("VIN " + (vin.empty() ? std::string("(not read; car may be asleep)") : vin) + " -> " + vehicleName(veh));
     }
 
-    // Parse an ELM "0902" reply into a 17-char VIN: drop line-index ("0:") and length ("014") tokens, keep
-    // 2-hex bytes, find the 49 02 01 marker, take the next 17 bytes, accept only a clean VIN charset.
+    // Parse an ELM "0902" reply into a 17-char VIN. Spaces are off (ATS0) and command() drops the CRs, so a real reply arrives as ONE run:
+    // "0140:4902013346541:4B34...2:..." = length, then "<line index>:<bytes>" pieces. Each ':' marks a line; the hex digit before it is the index.
+    // Works with spaces on too. Accept only a clean VIN charset.
     static std::string parseVin(const std::string& text) {
-        std::string t = text;
-        for (char& c : t) if (c == ':') c = ' ';           // "0:" -> "0 "
-        std::vector<uint8_t> bytes;
-        std::istringstream ss(t); std::string tok;
-        while (ss >> tok) {
-            if (tok.size() != 2 || !isxdigit((unsigned char)tok[0]) || !isxdigit((unsigned char)tok[1])) continue;
-            bytes.push_back((uint8_t)strtol(tok.c_str(), nullptr, 16));
+        std::string hex;
+        for (char c : text) {
+            if (c == ':') { if (!hex.empty()) hex.pop_back(); if (hex.size() == 3) hex.clear(); }     // drop the line index; before the first line only the 3-digit length is left
+            else if (isxdigit((unsigned char)c)) hex += c;
         }
+        std::vector<uint8_t> bytes;
+        for (size_t i = 0; i + 1 < hex.size(); i += 2) bytes.push_back((uint8_t)strtol(hex.substr(i, 2).c_str(), nullptr, 16));
         for (size_t i = 0; i + 2 < bytes.size(); ++i) {
             if (bytes[i] == 0x49 && bytes[i + 1] == 0x02 && bytes[i + 2] == 0x01) {
                 if (i + 3 + 17 > bytes.size()) return "";
@@ -481,7 +481,9 @@ struct Poller::Impl {
             if (awake) for (auto& rs : table) { rs.first_tried_ms = 0; if (rs.def.interval_s > 10) rs.next_due_ms = 0; }   // re-ask the slow DIDs now; restart the 48F9 fallback clock
             std::lock_guard<std::mutex> lk(mtx);
             snap.vehicle_awake = awake;
+            if (awake && snap.vehicle == VEH_UNKNOWN) want_vin = true;       // the car was asleep (or did not answer) when the adapter was opened
         }
+        if (want_vin && awake) { want_vin = false; probeVin(); }
         if (!awake) {
             // slow single probe: 22 402A @ 726 every 10s
             static int64_t next_probe = 0;
@@ -521,6 +523,7 @@ struct Poller::Impl {
     }
 
     unsigned alt_toggle = 0;
+    bool want_vin = false;
     static bool isChargingDid(const ReqDef& d) {
         if (d.module == 0x7E2) return d.did != 0xDD05 && d.did != 0xDD04;
         return d.did == 0x48FB || d.did == 0x05A1 || d.did == 0x4842 || d.did == 0x4844 || d.did == 0x4850;

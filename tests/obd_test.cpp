@@ -124,6 +124,7 @@ struct FakeElm {
         while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == ' ')) cmd.pop_back();
         if (cmd == "ATZ") { reply("ELM327 v1.5"); return; }
         if (cmd.rfind("AT", 0) == 0) { reply("OK"); if (cmd.rfind("ATSH", 0) == 0) cur_module = cmd.substr(5); return; }
+        if (cmd == "0902") { reply(cur_module == "7E0" ? "014\r0:49020133464D\r1:544B3453453050\r2:4D413030303030\r" : "NO DATA"); return; }   // real ELM layout with ATS0
         if (cmd.rfind("22", 0) == 0) {
             std::string did = cmd.substr(2);
             handleRequest(did);
@@ -183,6 +184,7 @@ int main() {
     CHK(s.replies > 0, "replies counter > 0");
     CHK(s.vehicle_awake, "vehicle_awake == true");
     CHK(s.mi_per_kwh_30s.ok, "mi_per_kwh_30s.ok == true");
+    CHK(s.vin == "3FMTK4SE0PMA00000" && s.vehicle == obd::VEH_MACHE, "VIN read from an unspaced multi-line reply and classified as Mach-E");
 
     poller.stop();
     fake.stop();
