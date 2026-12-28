@@ -115,10 +115,16 @@ void UiController::start() {
     run_ = true;
     { std::lock_guard<std::mutex> l(m_); applyLocked(); }       // starts asleep: no pill until the first touch
     thread_ = std::thread([this] { loop(); });
+    if (splash_gif_.load("/etc/aa-bridge/splash.gif")) {       // optional animated "waiting for phone" splash
+        splash_run_ = true;
+        splash_thr_ = std::thread([this] { splashLoop(); });
+    }
 }
 
 void UiController::stop() {
     run_ = false;
+    splash_run_ = false;
+    if (splash_thr_.joinable()) splash_thr_.join();
     if (thread_.joinable()) thread_.join();
     flushPrefs(true);                                   // nothing pending may be lost on a clean shutdown
 }
@@ -286,6 +292,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("Speed source", s.speed_mps, 3000, s.speed_from_obd ? std::string("OBD") : "vehicle link", "");
     m.energy_link = !obd_have_ ? "OBD: starting" : !s.port_present ? "OBD adapter: not found" : !s.adapter_ok ? "OBD adapter: " + s.port + " (no answer)"
         : !s.vehicle_awake ? "OBD: vehicle not answering" : "OBD: " + std::to_string(s.replies) + " replies, " + std::to_string(s.errors) + " errors";
+    if (s.vehicle != obd::VEH_UNKNOWN) m.energy_link += std::string(" \xc2\xb7 ") + obd::vehicleName(s.vehicle);   // " \xc2\xb7 F-150 Lightning" / " \xc2\xb7 Mach-E"
 }
 void UiController::setMode(Mode m) { std::lock_guard<std::mutex> l(m_); mode_ = prev_mode_ = m; applyLocked(); }
 void UiController::setVisibleWindow(int x, int y, int w, int h) {
@@ -388,6 +395,7 @@ void UiController::updateBaseLocked() {
     if (!comp_->baseArt()) return;
     const Pane& p = layout_.phone;
     const bool art = p.visible && !p.live && !p.rect.empty() && !(split_drag_ && mode_ == Mode::Split);   // during a divider drag the overlay draws flat boxes; the base stays a plain frame (no per-step work)
+    if (art && splash_gif_.loaded()) return;          // animated splash is driven by splashLoop(); leave the base to it
     const std::array<int, 7> key = {art ? 1 : 0, art ? p.rect.x : 0, art ? p.rect.y : 0, art ? p.rect.w : 0, art ? p.rect.h : 0, vx_, vy_};
     if (base_key_valid_ && key == base_key_) return;
     base_key_ = key; base_key_valid_ = true;
@@ -403,6 +411,59 @@ void UiController::updateBaseLocked() {
         }
     }
     comp_->setBaseI420(f.data());
+}
+
+// Animated splash driver: while the phone pane is wanted but not live and a GIF is loaded, push the current
+// frame to the base layer at ~16 fps. The expensive scale/blend happens OUTSIDE m_ (only the pane geometry
+// is read under the lock), so this never stalls the UI thread.
+void UiController::splashLoop() {
+    using namespace std::chrono;
+    const int W = cfg_.video_width, H = cfg_.video_height;
+    while (splash_run_.load()) {
+        int x = 0, y = 0, w = 0, h = 0; bool active = false;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            if (comp_->baseArt() && splash_gif_.loaded()) {
+                const Pane& p = layout_.phone;
+                const bool art = p.visible && !p.live && !p.rect.empty() && !(split_drag_ && mode_ == Mode::Split);
+                if (art) {
+                    active = true;
+                    x = (vx_ + p.rect.x) & ~1; y = (vy_ + p.rect.y) & ~1;
+                    w = std::min(p.rect.w & ~1, W - x); h = std::min(p.rect.h & ~1, H - y);
+                }
+            }
+        }
+        try { if (active && w > 0 && h > 0) {
+            // Rebuild the cache if the pane geometry changed (first use, or a layout/window change).
+            if (x != splash_cx_ || y != splash_cy_ || w != splash_cw_ || h != splash_ch_) {
+                splash_cache_.assign(splash_gif_.frameCount(), {});
+                splash_cx_ = x; splash_cy_ = y; splash_cw_ = w; splash_ch_ = h;
+            }
+            const int64_t now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+            const int idx = splash_gif_.indexAt(now);
+            std::vector<uint8_t>& cf = splash_cache_[idx];
+            if (cf.empty()) {                                   // render this frame ONCE (scale + RGBA->I420); afterwards it's a cheap copy
+                const uint8_t* fr = splash_gif_.frameByIndex(idx);
+                if (fr) {
+                    Bitmap bm; bm.w = splash_gif_.w(); bm.h = splash_gif_.h();
+                    bm.rgba.assign(fr, fr + (size_t)bm.w * bm.h * 4);
+                    std::vector<uint8_t> px = scaleCover(bm, w, h);
+                    std::vector<uint8_t> f((size_t)W * H * 3 / 2, 128);
+                    std::fill(f.begin(), f.begin() + (size_t)W * H, 16);
+                    YuvaLayer::fromRgba(px.data(), w, h, x, y).blendInto(
+                        f.data(), W,
+                        f.data() + (size_t)W * H, W / 2,
+                        f.data() + (size_t)W * H + (size_t)(W / 2) * (H / 2), W / 2, W, H);
+                    cf = std::move(f);
+                }
+            }
+            if (!cf.empty()) {
+                comp_->setBaseI420(cf.data());                  // cheap: push the pre-rendered frame
+                { std::lock_guard<std::mutex> l(m_); base_key_valid_ = false; }   // make the static path redraw once the gif stops
+            }
+        } } catch (...) {}   // a splash frame must never crash the bridge
+        std::this_thread::sleep_for(milliseconds(active ? 33 : 250));   // ~30 fps push; cached frames are a memcpy
+    }
 }
 
 // Split reshape: the phone is asked (UpdateUiConfig) to lay its UI out for the 16:9 top pane. Until it replies the pane shows the scaled whole picture (fallback).

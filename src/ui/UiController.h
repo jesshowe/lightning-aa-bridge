@@ -36,6 +36,7 @@
 #include "InputRouter.h"
 #include "Layout.h"
 #include "Menu.h"
+#include "SplashGif.h"
 #include "../obd/Obd.h"
 #include "../headunit/BtSnapshot.h"
 
@@ -209,6 +210,13 @@ private:
     void flushPrefs(bool force);
     std::atomic<bool> run_{false};
     std::thread thread_;
+    // Optional animated splash (/etc/aa-bridge/splash.gif) shown on the base layer while the phone pane is wanted but not live.
+    SplashGif splash_gif_;
+    std::thread splash_thr_;
+    std::atomic<bool> splash_run_{false};
+    void splashLoop();
+    std::vector<std::vector<uint8_t>> splash_cache_;   // pre-rendered full-frame I420 per gif frame (keyed by the geometry below)
+    int splash_cx_ = -1, splash_cy_ = -1, splash_cw_ = -1, splash_ch_ = -1;
 };
 
 }  // namespace ui

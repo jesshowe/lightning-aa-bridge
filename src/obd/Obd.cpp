@@ -41,6 +41,21 @@ const char* heaterModeName(int v) {
     }
 }
 
+const char* vehicleName(int v) {
+    switch (v) {
+        case VEH_LIGHTNING: return "F-150 Lightning";
+        case VEH_MACHE:     return "Mach-E";
+        default:            return "Unknown EV";
+    }
+}
+int vehicleFromVin(const std::string& vin) {
+    if (vin.size() < 3) return VEH_UNKNOWN;
+    const std::string wmi = vin.substr(0, 3);
+    if (wmi == "1FT") return VEH_LIGHTNING;   // Ford truck line (F-150 Lightning), Dearborn
+    if (wmi == "3FM") return VEH_MACHE;       // Ford Mexico MPV (Mustang Mach-E), Cuautitlan
+    return VEH_UNKNOWN;
+}
+
 bool Snapshot::plugged() const {
     const int64_t n = now_ms ? now_ms : nowMs();
     if (chg_state.fresh(n, 30000)) { const int c = (int)chg_state.v; if (c == CHG_READY || c == CHG_WAIT || c == CHG_PRE_COND || c == CHG_CHARGING || c == CHG_DONE || c == CHG_EXT) return true; }
@@ -103,8 +118,8 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
             case 0x48E0: if (payload.size() < 1) return false; set(s.thermal_mode, payload[0]); return true;
             case 0x48DF: if (payload.size() < 1) return false; set(s.heater_mode, payload[0]); return true;
             case 0x48DE: if (payload.size() < 2) return false; set(s.heater_kw, u16(0) / 1000.0); return true;
-            case 0x481F: if (payload.size() < 2) return false; set(s.motor_coil_c, (double)u16(0)); return true;
-            case 0x4824: if (payload.size() < 2) return false; set(s.inverter_c, (double)u16(0)); return true;
+            case 0x481F: if (payload.size() < 2) return false; set(s.motor_coil_c, (double)(int16_t)u16(0)); return true;  // signed: reads below 0 C on a cold car
+            case 0x4824: if (payload.size() < 2) return false; set(s.inverter_c,  (double)(int16_t)u16(0)); return true;  // signed (both Lightning and Mach-E)
             default: return false;
         }
     } else if (module == 0x726) {
@@ -325,6 +340,50 @@ struct Poller::Impl {
         return true;
     }
 
+    // Read the VIN once (OBD Mode 09 PID 02) and classify the vehicle. Best-effort: on any failure the
+    // vehicle stays UNKNOWN and the shared request table is used (the two EVs are identical). Headers are
+    // turned off for the probe so the ELM returns the reassembled ISO-TP payload in the datasheet VIN form
+    // ("014 / 0: 49 02 01 .."); ATH1 is restored afterwards to match the rest of the poller.
+    void probeVin() {
+        std::string r;
+        if (!selectModule("7E0")) return;                 // PCM answers Mode 09; sets ATSH/ATCRA + flow control for the multi-frame reply
+        if (!elm.command("ATH0", r, 400, opt.log_raw, opt.log_prefix)) return;
+        const bool ok = elm.command("0902", r, 1500, opt.log_raw, opt.log_prefix);
+        elm.command("ATH1", r, 400, opt.log_raw, opt.log_prefix);   // restore headers whatever happened
+        if (!ok) return;
+        const std::string vin = parseVin(r);
+        const int veh = vehicleFromVin(vin);
+        { std::lock_guard<std::mutex> lk(mtx); snap.vin = vin; snap.vehicle = veh; }
+        log("VIN " + (vin.empty() ? std::string("(not read; car may be asleep)") : vin) + " -> " + vehicleName(veh));
+    }
+
+    // Parse an ELM "0902" reply into a 17-char VIN: drop line-index ("0:") and length ("014") tokens, keep
+    // 2-hex bytes, find the 49 02 01 marker, take the next 17 bytes, accept only a clean VIN charset.
+    static std::string parseVin(const std::string& text) {
+        std::string t = text;
+        for (char& c : t) if (c == ':') c = ' ';           // "0:" -> "0 "
+        std::vector<uint8_t> bytes;
+        std::istringstream ss(t); std::string tok;
+        while (ss >> tok) {
+            if (tok.size() != 2 || !isxdigit((unsigned char)tok[0]) || !isxdigit((unsigned char)tok[1])) continue;
+            bytes.push_back((uint8_t)strtol(tok.c_str(), nullptr, 16));
+        }
+        for (size_t i = 0; i + 2 < bytes.size(); ++i) {
+            if (bytes[i] == 0x49 && bytes[i + 1] == 0x02 && bytes[i + 2] == 0x01) {
+                if (i + 3 + 17 > bytes.size()) return "";
+                std::string vin;
+                for (size_t j = i + 3; j < i + 3 + 17; ++j) {
+                    const char c = (char)bytes[j];
+                    const bool good = ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) && c != 'I' && c != 'O' && c != 'Q';
+                    if (!good) return "";                  // not a clean VIN -> give up, stay UNKNOWN
+                    vin += c;
+                }
+                return vin;
+            }
+        }
+        return "";
+    }
+
     // Parse an ELM reply (headers+ CAF1 reassembled) looking for 0x62 + did-echo, or 0x7F 0x22 NRC.
     // Returns 1 = positive (payload filled), -1 = negative (NRC), 0 = no match / NO DATA / error text.
     int parseReply(const std::string& text, uint16_t did, std::vector<uint8_t>& payload) {
@@ -387,6 +446,7 @@ struct Poller::Impl {
                     snap.port = p; snap.port_present = true; snap.adapter_ok = true;
                 }
                 log("adapter ready on " + p);
+                probeVin();                     // identify the vehicle once per connection (best-effort)
                 last_any_reply_ms = nowMs();
             }
             if (!running) return;

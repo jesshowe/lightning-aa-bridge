@@ -19,6 +19,7 @@ pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
 pkg_check_modules(GIOUNIX REQUIRED gio-unix-2.0)
 pkg_check_modules(BLUEZ REQUIRED bluez)
 
+find_package(Boost REQUIRED COMPONENTS log log_setup thread filesystem OPTIONAL_COMPONENTS unit_test_framework)
 find_package(aap_protobuf QUIET)   # aasdk's config does not find_dependency() its own protobuf package (Buildroot staging); harmless where they ship together
 find_package(aasdk REQUIRED)
 
@@ -45,7 +46,6 @@ if(CMAKE_SYSROOT)
     endif()
   endforeach()
 endif()
-find_package(Boost REQUIRED COMPONENTS system log log_setup thread filesystem)
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/src
@@ -74,6 +74,7 @@ add_executable(aa-bridge
     src/ui/Gfx.cpp
     src/ui/FontData.cpp src/ui/IconData.cpp
     src/ui/Placeholder.cpp
+    src/ui/SplashGif.cpp
     src/ui/PlaceholderData.cpp
     src/obd/Obd.cpp
 )
@@ -95,14 +96,14 @@ target_link_libraries(aa-bridge
 
 install(TARGETS aa-bridge DESTINATION bin)
 install(FILES systemd/aa-bridge.service DESTINATION /etc/systemd/system)
-install(FILES config/aa-bridge.conf DESTINATION /etc/aa-bridge)
+install(FILES config/aa-bridge.conf DESTINATION /etc/aa-bridge RENAME aa-bridge.conf.example)
 
 # Layout/compositor harness (runs with test patterns; no USB/AA needed)
-add_executable(aa-compositor-test tests/compositor_test.cpp src/compositor/Compositor.cpp src/ui/UiController.cpp src/obd/Obd.cpp src/ui/Menu.cpp src/ui/Gfx.cpp src/ui/FontData.cpp src/ui/IconData.cpp src/ui/Placeholder.cpp src/ui/PlaceholderData.cpp)
+add_executable(aa-compositor-test tests/compositor_test.cpp src/compositor/Compositor.cpp src/ui/UiController.cpp src/obd/Obd.cpp src/ui/Menu.cpp src/ui/Gfx.cpp src/ui/FontData.cpp src/ui/IconData.cpp src/ui/Placeholder.cpp src/ui/SplashGif.cpp src/ui/PlaceholderData.cpp)
 target_include_directories(aa-compositor-test PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_APP_INCLUDE_DIRS} ${GST_VIDEO_INCLUDE_DIRS})
 target_link_libraries(aa-compositor-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} ${GST_VIDEO_LIBRARIES} pthread)
 
-add_executable(prefs-test tests/prefs_test.cpp src/compositor/Compositor.cpp src/ui/UiController.cpp src/obd/Obd.cpp src/ui/Menu.cpp src/ui/Gfx.cpp src/ui/FontData.cpp src/ui/IconData.cpp src/ui/Placeholder.cpp src/ui/PlaceholderData.cpp)
+add_executable(prefs-test tests/prefs_test.cpp src/compositor/Compositor.cpp src/ui/UiController.cpp src/obd/Obd.cpp src/ui/Menu.cpp src/ui/Gfx.cpp src/ui/FontData.cpp src/ui/IconData.cpp src/ui/Placeholder.cpp src/ui/SplashGif.cpp src/ui/PlaceholderData.cpp)
 target_include_directories(prefs-test PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_APP_INCLUDE_DIRS} ${GST_VIDEO_INCLUDE_DIRS})
 target_link_libraries(prefs-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} ${GST_VIDEO_LIBRARIES} pthread)
 

@@ -28,6 +28,11 @@ const char* chargingStateName(int v);
 const char* thermalModeName(int v);
 const char* heaterModeName(int v);
 
+// Which EV this adapter is plugged into (classified from the VIN's WMI, read once at connect).
+enum Vehicle { VEH_UNKNOWN = 0, VEH_LIGHTNING = 1, VEH_MACHE = 2 };
+const char* vehicleName(int v);
+int vehicleFromVin(const std::string& vin);   // WMI -> Vehicle; VEH_UNKNOWN if unrecognised
+
 struct Snapshot {
     int64_t now_ms = 0;
     // link
@@ -36,6 +41,8 @@ struct Snapshot {
     bool vehicle_awake = false;       // at least one module answered within the last 10 s
     std::string port;                 // device path in use
     uint32_t requests = 0, replies = 0, errors = 0;
+    int vehicle = VEH_UNKNOWN;        // detected EV (from VIN); drives the label and any per-vehicle decode
+    std::string vin;                  // 17-char VIN read once at connect ("" until read)
     // high-voltage battery (BECM 7E4)
     Field pack_v;        // V        480D
     Field pack_a;        // A        48F9 (fallback 480A if 48F9 never answers); positive = discharge (verify on first drive)
