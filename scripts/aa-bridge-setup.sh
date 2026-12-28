@@ -76,7 +76,7 @@ cat > /tmp/aa-bridge-dnsmasq.conf << EOT
 interface=${IFACE}
 port=0
 bind-interfaces
-dhcp-range=192.168.50.10,192.168.50.50,255.255.255.0,24h
+dhcp-range=192.168.50.10,192.168.50.250,255.255.255.0,30m
 dhcp-option=3,192.168.50.1
 dhcp-option=6,192.168.50.1
 EOT
@@ -92,6 +92,7 @@ step ip addr flush dev "${IFACE}"
 step ip addr add 192.168.50.1/24 dev "${IFACE}"
 step ip link set "${IFACE}" up
 pkill hostapd 2>/dev/null; pkill dnsmasq 2>/dev/null; sleep 1
+rm -f /var/lib/misc/dnsmasq.leases
 if ! hostapd -t -f /var/log/aa-bridge-hostapd.log /tmp/aa-bridge-hostapd.conf -B -P /tmp/hostapd.pid; then
   echo "[setup] hostapd with 11n/ac failed; falling back to basic 11a"
   step hostapd -t -f /var/log/aa-bridge-hostapd.log /tmp/aa-bridge-hostapd-base.conf -B -P /tmp/hostapd.pid
