@@ -112,6 +112,10 @@ add_executable(prefs-test tests/prefs_test.cpp src/compositor/Compositor.cpp src
 target_include_directories(prefs-test PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_APP_INCLUDE_DIRS} ${GST_VIDEO_INCLUDE_DIRS})
 target_link_libraries(prefs-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} ${GST_VIDEO_LIBRARIES} pthread)
 
+add_executable(nocamera-test tests/nocamera_test.cpp src/compositor/Compositor.cpp src/ui/UiController.cpp src/obd/Obd.cpp src/ui/Menu.cpp src/ui/Gfx.cpp src/ui/FontData.cpp src/ui/IconData.cpp src/ui/Placeholder.cpp src/ui/SplashGif.cpp src/ui/PlaceholderData.cpp)
+target_include_directories(nocamera-test PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_APP_INCLUDE_DIRS} ${GST_VIDEO_INCLUDE_DIRS})
+target_link_libraries(nocamera-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} ${GST_VIDEO_LIBRARIES} pthread)
+
 add_executable(bt-dbus-test tests/bt_dbus_test.cpp src/headunit/BtBootstrap.cpp src/btcall/CallBridge.cpp)
 target_include_directories(bt-dbus-test PRIVATE ${GIOUNIX_INCLUDE_DIRS})
 target_link_libraries(bt-dbus-test ${GIOUNIX_LIBRARIES} bluetooth pthread)

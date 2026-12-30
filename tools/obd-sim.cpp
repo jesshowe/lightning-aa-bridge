@@ -24,9 +24,9 @@
 namespace fs = std::filesystem;
 static volatile sig_atomic_t g_stop = 0;
 
-struct Car { const char* vin; double kwh, volts, mass_kg, cda; uint16_t throughput; uint32_t odo_km; };
-static const Car kMachE{"3FMTK4SE0PMA00000", 91, 352, 2300, 0.80, 900, 38000};
-static const Car kLightning{"1FT6W1EV0PWG00000", 131, 358, 3150, 1.35, 1100, 41000};
+struct Car { const char* vin; double kwh, cap_ah, volts, mass_kg, cda; uint16_t throughput; uint32_t odo_km; };
+static const Car kMachE{"3FMTK4SE0PMA00000", 91, 280, 352, 2300, 0.80, 900, 38000};
+static const Car kLightning{"1FT6W1EV0PWG00000", 131, 401.4, 358, 3150, 1.35, 1100, 41000};
 
 struct Sim {
     Car car; std::string mode;
@@ -58,7 +58,7 @@ struct Sim {
         switch (mod << 16 | did) {
             case 0x7E4480D: return w(volts() * 100);      case 0x7E448F9: return w(amps * 10);          case 0x7E4480A: return w(amps * 50);
             case 0x7E44801: return w(soc * 500);          case 0x7E44845: return b(soc * 2);            case 0x7E44848: return w(car.kwh * soc / 100 * 500);
-            case 0x7E4490C: return b(96.5 * 2);           case 0x7E4485C: return w(car.kwh * 1000 / car.volts * 10); case 0x7E4485D: return w(car.throughput);
+            case 0x7E4490C: return b(96.5 * 2);           case 0x7E4485C: return w(car.cap_ah * 10); case 0x7E4485D: return w(car.throughput);
             case 0x7E44840: return w(volts() / 94 * 1000 - 6); case 0x7E44841: return w(volts() / 94 * 1000);   case 0x7E4483E: return w(420);
             case 0x7E44800: return b(tpack + 50);
             case 0x7E44808: return {(uint8_t)std::lround(tpack + 52), (uint8_t)std::lround(tpack + 48), 54, (uint8_t)std::lround(tpack + 50)};

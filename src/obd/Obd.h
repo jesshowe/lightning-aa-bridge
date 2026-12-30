@@ -31,6 +31,8 @@ const char* heaterModeName(int v);
 // Which EV this adapter is plugged into (classified from the VIN's WMI, read once at connect).
 enum Vehicle { VEH_UNKNOWN = 0, VEH_LIGHTNING = 1, VEH_MACHE = 2 };
 const char* vehicleName(int v);
+// Battery health from the measured capacity, in % of new_ah. 0 = unknown (no value, or a ratio outside 80..105 %: then new_ah belongs to another pack size).
+double healthFromCapacity(double cap_ah, double new_ah);
 int vehicleFromVin(const std::string& vin);   // WMI -> Vehicle; VEH_UNKNOWN if unrecognised
 
 struct Snapshot {

@@ -114,20 +114,20 @@ public:
         // --- Diagnostic: dump everything /sys/class/udc/ actually has ---
         dumpUdcClass();
 
-        // --- Confirm the configured UDC name exists (doesn't bind yet) ---
-        const std::string udc_sysfs = "/sys/class/udc/" + config.udc_name;
+        // --- Confirm the UDC exists (doesn't bind yet) ---
+        std::string udc;
         bool udc_present = false;
         for (int i = 0; i < 20; ++i) {  // up to ~10s
-            if (access(udc_sysfs.c_str(), F_OK) == 0) {
-                udc_present = true;
-                break;
-            }
-            std::cerr << "[UsbGadget] UDC " << config.udc_name
+            udc = resolveUdc(config.udc_name);
+            if (access(("/sys/class/udc/" + udc).c_str(), F_OK) == 0) { udc_present = true; break; }
+            std::cerr << "[UsbGadget] UDC " << udc
                       << " not present yet, waiting... (" << i << ")" << std::endl;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
+        if (udc_present && udc != config.udc_name)
+            std::cerr << "[UsbGadget] UDC " << config.udc_name << " does not exist on this board; using " << udc << std::endl;
         if (!udc_present) {
-            std::cerr << "[UsbGadget] ERROR: UDC " << config.udc_name
+            std::cerr << "[UsbGadget] ERROR: UDC " << udc
                       << " never appeared in /sys/class/udc/ — giving up this attempt."
                       << std::endl;
             dumpUdcClass();
@@ -141,10 +141,11 @@ public:
     // if the UDC bind was verified to actually succeed.
     static bool bindUdc(const Config& config) {
         const std::string base = config.usb_gadget_dir;
+        const std::string udc = resolveUdc(config.udc_name);
 
         bool bound = false;
         for (int attempt = 0; attempt < 6; ++attempt) {
-            if (writeChecked(base + "/UDC", config.udc_name)) {
+            if (writeChecked(base + "/UDC", udc)) {
                 bound = true;
                 break;
             }
@@ -155,7 +156,7 @@ public:
 
         if (!bound) {
             std::cerr << "[UsbGadget] ERROR: Failed to bind to UDC "
-                      << config.udc_name << " after all retries this attempt. "
+                      << udc << " after all retries this attempt. "
                       << "Gadget is NOT live — Sync 4 will see nothing." << std::endl;
             dumpUdcClass();
             return false;
@@ -186,6 +187,17 @@ public:
     static void teardown(const Config& config) {
         forceCleanup(config);
         std::cout << "[UsbGadget] Torn down" << std::endl;
+    }
+
+    // The configured UDC if it exists; else the board's only one (Pi 4 and Pi 5 name it differently); else the configured name unchanged.
+    static std::string resolveUdc(const std::string& configured, const std::string& dir = "/sys/class/udc") {
+        if (!configured.empty() && access((dir + "/" + configured).c_str(), F_OK) == 0) return configured;
+        std::string name; int n = 0;
+        if (DIR* d = opendir(dir.c_str())) {
+            while (dirent* e = readdir(d)) if (e->d_name[0] != '.') { name = e->d_name; ++n; }
+            closedir(d);
+        }
+        return n == 1 ? name : configured;
     }
 
 private:

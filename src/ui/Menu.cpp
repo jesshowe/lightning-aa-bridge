@@ -77,8 +77,8 @@ void Menu::build(const Model& m, int64_t now) {
         const bool barUp = barOpen(m) && !m.split_dragging;               // no bar while the divider is dragged: the overlay must stay tiny
         // ---- control bar geometry first (the window buttons dodge it) ----
         struct B { int id; int ic; Mode md; bool isMode; bool sepBefore; };
-        std::vector<B> bs = {{ID_MODE_AA, ICON_AA, Mode::FullAA, true, false}, {ID_MODE_CAM, ICON_CAM, Mode::FullCam, true, false},
-            {ID_MODE_PIP, ICON_PIP, Mode::Pip, true, false}, {ID_MODE_SPLIT, ICON_SPLIT, Mode::Split, true, false}};
+        std::vector<B> bs = {{ID_MODE_AA, ICON_AA, Mode::FullAA, true, false}};
+        if (m.camera_feature) for (const B& b : {B{ID_MODE_CAM, ICON_CAM, Mode::FullCam, true, false}, B{ID_MODE_PIP, ICON_PIP, Mode::Pip, true, false}, B{ID_MODE_SPLIT, ICON_SPLIT, Mode::Split, true, false}}) bs.push_back(b);
         if (m.energy_shown) bs.push_back({ID_MODE_ENERGY, ICON_ENERGY, Mode::Energy, true, false});
         if (m.precond_shown) bs.push_back({ID_PRECOND, ICON_PRECOND, Mode::FullAA, false, true});
         bs.push_back({ID_SETTINGS, ICON_GEAR, Mode::FullAA, false, true});
@@ -223,6 +223,7 @@ void Menu::pagePass(const Model& m, Canvas* c) {
             if (c) c->text(mx + 44, cy, big, fb, P_->text);
             struct Chip { bool ok; std::string t; };
             std::vector<Chip> chips = {{m.camera, m.camera ? "Camera" : "No camera"}, {true, "Vehicle"}, {!m.home_wifi.empty(), m.home_wifi.empty() ? "Home Wi-Fi off" : "Home Wi-Fi"}};
+            if (!m.camera_feature) chips.erase(chips.begin());
             const int cg = G(20, 14), leftEnd = mx + 44 + ms.textWidth(big, fb) + 24;
             while (!chips.empty()) {                       // the chips never run into the status text: on a narrow window the last ones are left out
                 int tot = -cg; for (auto& ch : chips) tot += 18 + ms.textWidth(ch.t, fc) + cg;
@@ -238,14 +239,15 @@ void Menu::pagePass(const Model& m, Canvas* c) {
         }
         const bool sl = p.start_last, ss = p.start_settings;
         auto on = [&](Mode md) { return !sl && !ss && p.start_mode == md; };
-        block("Start on", "What the screen shows when the vehicle starts.", {{ID_START_AA, "Android", on(Mode::FullAA), true}, {ID_START_CAM, "Camera", on(Mode::FullCam), true},
+        if (!m.camera_feature) block("Start on", "What the screen shows when the vehicle starts.", {{ID_START_AA, "Android", !sl, true}, {ID_START_LAST, "Last", sl, true}});
+        else block("Start on", "What the screen shows when the vehicle starts.", {{ID_START_AA, "Android", on(Mode::FullAA), true}, {ID_START_CAM, "Camera", on(Mode::FullCam), true},
             {ID_START_PIP, "Window", on(Mode::Pip), true}, {ID_START_SPLIT, "Split", on(Mode::Split), true}, {ID_START_LAST, "Last", sl, true}});
-        block("Split: phone share", m.split_drag_enabled ? "How much of the screen the phone gets in Split. Drag the divider for any other size." : "How much of the screen the phone gets in Split.",
+        if (m.camera_feature) block("Split: phone share", m.split_drag_enabled ? "How much of the screen the phone gets in Split. Drag the divider for any other size." : "How much of the screen the phone gets in Split.",
             {{ID_SPLIT_33, "1/3", std::fabs(p.split_ratio - 0.33) < 0.04, true}, {ID_SPLIT_50, "1/2", std::fabs(p.split_ratio - 0.5) < 0.04, true}, {ID_SPLIT_67, "2/3", std::fabs(p.split_ratio - 0.67) < 0.04, true}});
         block("GPS source", H_ >= 1000 ? "Position Android Auto navigates with. Applies at the next phone connection." : "",   // the short window has no room for the hints of the two self-explanatory rows
             {{ID_GPS_VEHICLE, "Vehicle", p.gps_source == 0, true}, {ID_GPS_PHONE, "Phone", p.gps_source == 1, true}});
         block("Appearance", H_ >= 1000 ? "Auto follows the vehicle's day and night mode." : "", {{ID_THEME_AUTO, "Auto", p.theme == 0, true}, {ID_THEME_DARK, "Dark", p.theme == 1, true}, {ID_THEME_LIGHT, "Light", p.theme == 2, true}});
-        {   // chevron row: Camera safe zone -> the zone editor. With a zone set, a "Clear" button sits at the right end of the row.
+        if (m.camera_feature) {   // chevron row: Camera safe zone -> the zone editor. With a zone set, a "Clear" button sits at the right end of the row.
             y += blk;
             const bool zone = !p.roi.full();
             const std::string val = !m.camera ? "No camera" : zone ? "Custom" : "Full frame";
@@ -273,7 +275,9 @@ void Menu::pagePass(const Model& m, Canvas* c) {
             {"Full-width camera in Split", "The camera fills its half of Split instead of showing bars.", p.exp_split_cover, ID_EXP_SPLITCOVER_OFF, ID_EXP_SPLITCOVER_ON},
             {"Bar wakes from the top only", "Tap the top center of the screen for the control bar. Other taps go to Android Auto only.", p.exp_wake_zone, ID_EXP_WAKEZONE_OFF, ID_EXP_WAKEZONE_ON}};
         bool first = true;
-        for (const auto& t : ts) {   // the whole row is the hit target; a tap asks for the opposite state
+        for (const auto& t : ts) {
+            if (!m.camera_feature && (t.idOn == ID_DBG_SPLITDRAG_ON || t.idOn == ID_EXP_SPLITCOVER_ON)) continue;   // Split only exists with a camera
+            // the whole row is the hit target; a tap asks for the opposite state
             const Rect row = listRow(first, t.name, t.hint, 64, true); first = false;
             add(t.on ? t.idOff : t.idOn, row, "", 0, t.on, true, ICON_NONE, ST_TOGGLE);
         }

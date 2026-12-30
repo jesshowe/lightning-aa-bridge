@@ -196,7 +196,7 @@ void UiController::evalSensorsLocked() {
     if (rev != reverse_) {
         reverse_ = rev;
         std::cout << "[Ui] reverse=" << rev << " (vehicle)" << std::endl;
-        if (prefs_.auto_cam_reverse) { if (rev) { prev_mode_ = mode_; mode_ = Mode::FullCam; } else mode_ = prev_mode_; }
+        if (prefs_.auto_cam_reverse && cfg_.camera_enable) { if (rev) { prev_mode_ = mode_; mode_ = Mode::FullCam; } else mode_ = prev_mode_; }
     }
     const int truck_drv = truck_driving_ >= 0 ? truck_driving_ : (truck_moving_ ? 26 : 0);     // 26 = the standard "moving" driving-status mask
 #ifdef AA_BRIDGE_DEBUG_SENSORS
@@ -232,6 +232,9 @@ void UiController::fillEnergyLocked(Model& m) const {
     const bool pre = s.preconditioning();
     auto row = [&](const char* label, const obd::Field& f, int max_age_ms, std::string val, const char* unit, int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.level = f.fresh(now, max_age_ms) ? level : -1; r.value = val; m.energy_rows.push_back(r); };
+    // Battery health: "<the vehicle's own estimate> / <measured capacity against a new pack>"; the second one only when the new capacity is known
+    const double cap_health = !s.cap_ah.fresh(now, 7200000) ? 0 : obd::healthFromCapacity(s.cap_ah.v, s.vehicle == obd::VEH_LIGHTNING ? cfg_.obd_new_ah_lightning : s.vehicle == obd::VEH_MACHE ? cfg_.obd_new_ah_mache : 0);
+    const std::string health = f1(s.soh.v) + (cap_health > 0 ? " / " + f1(cap_health) : "");
     if (s.plugged()) {                                                     // plugged in: the page becomes a charging screen (mi/kWh is meaningless parked)
         const bool chg = s.charging();
         m.energy_big_a_label = chg ? "Charging" : "Charger";
@@ -255,8 +258,8 @@ void UiController::fillEnergyLocked(Model& m) const {
         row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
         row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
-        row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
-        row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
+        row("Battery health", s.soh, 7200000, health, "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
+        row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + (s.t_int.fresh(now, 120000) ? f0(degF(s.t_int.v)) : std::string("\xe2\x80\x94")), "\xc2\xb0" "F");
         m.energy_link = "OBD: charging view, " + std::to_string(s.replies) + " replies";
         if (s.vehicle != obd::VEH_UNKNOWN) m.energy_link += std::string(" \xc2\xb7 ") + obd::vehicleName(s.vehicle);
         return;
@@ -275,7 +278,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v), "V", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
     row("12 V current", s.lv_a, 20000, (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v), "A");
     row("12 V charge", s.lv_soc, 20000, f0(s.lv_soc.v), "%", s.lv_soc.fresh(now, 20000) && s.lv_soc.v < 60 ? 2 : 0);
-    row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
+    row("Battery health", s.soh, 7200000, health, "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
     row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", s.heater_kw.v > 0.05 ? 1 : 0);
@@ -287,7 +290,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("Module V min / avg", s.mod_v_min, 40000, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), "V");
     row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), "\xc2\xb0" "F");
     row("12 V age", s.lv_age_h, 7200000, f0(s.lv_age_h.v / 24.0), "days");
-    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
+    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + (s.t_int.fresh(now, 120000) ? f0(degF(s.t_int.v)) : std::string("\xe2\x80\x94")), "\xc2\xb0" "F");
     row("Odometer", s.odo_km, 40000, f0(s.odo_km.v * 0.621371), "mi");
     row("Speed source", s.speed_mps, 3000, s.speed_from_obd ? std::string("OBD") : "vehicle link", "");
     m.energy_link = !obd_have_ ? "OBD: starting" : !s.port_present ? "OBD adapter: not found" : !s.adapter_ok ? "OBD adapter: " + s.port + " (no answer)"
@@ -353,10 +356,10 @@ Model UiController::modelLocked() const {
     }
     m.energy_shown = cfg_.obd_enable; if (m.energy_shown) fillEnergyLocked(m);
     m.precond_shown = cfg_.precondition_button; m.precond = precond_; m.base_art = comp_->baseArt(); m.pip_corners = cfg_.pip_corners; m.corner_restore = cfg_.pip_corner_restore && comp_->uiBlender(); m.pip_dragging = pipd_ == PipDrag::Dragging || pinch_ != Pinch::None;   // window moving/resizing: no corner covers (they would trail)
-    m.mode = mode_; m.prefs = prefs_; m.phone = phone_; m.camera = camera_; m.moving = moving_; m.layout = layout_;
+    m.mode = mode_; m.prefs = prefs_; m.phone = phone_; m.camera = camera_; m.camera_feature = cfg_.camera_enable; m.moving = moving_; m.layout = layout_;
     Prefs full = prefs_; full.roi = Roi(); full.cam_zoom = 1.0; full.cam_fill = false;
     m.cam_view = compute(Mode::FullCam, full, vw_, vh_, cfg_.camera_width, cfg_.camera_height, false, true).camera.rect;
-    m.status = std::string(phone_ ? "Phone connected" : "No phone") + "  |  " + (camera_ ? "Camera OK" : "No camera");
+    m.status = std::string(phone_ ? "Phone connected" : "No phone") + (!cfg_.camera_enable ? "" : camera_ ? "  |  Camera OK" : "  |  No camera");
     m.build = build_tag_;
     if (menu_.screen() == Screen::Settings || menu_.screen() == Screen::Debug || menu_.screen() == Screen::Connections) { std::ifstream hw("/run/aab-home"); std::getline(hw, m.home_wifi); }   // written by the home-mode station script
     if (bt_have_) {                                                                  // Connections page: Bluetooth as BtBootstrap last saw it
@@ -377,10 +380,10 @@ Model UiController::modelLocked() const {
     m.light = prefs_.theme == 2 || (prefs_.theme == 0 && sent_night_ != 1);        // Auto: the appearance follows the night mode the phone is told (vehicle, or the Debug override)
     m.split_drag_enabled = splitDragOn(); m.split_dragging = split_drag_; m.split_edge = split_edge_; m.mode_changed_ms = mode_changed_ms_;
     if (menu_.screen() == Screen::Debug) {                                           // third readout line (only read while the page is up)
-        std::ostringstream s; s << "Camera " << cfg_.camera_width << "x" << cfg_.camera_height << "   ";
+        std::ostringstream s; if (cfg_.camera_enable) s << "Camera " << cfg_.camera_width << "x" << cfg_.camera_height << "   ";
         std::ifstream t("/sys/class/thermal/thermal_zone0/temp"); long mc = -1; if (t >> mc) s << "CPU " << (mc + 500) / 1000 << " C   ";
         s << (split_hold_ ? "Split: waiting for the phone's layout" : phone_session_ ? "Phone session up" : "No phone session");
-        m.vehicle_kv.push_back({"Camera", std::to_string(cfg_.camera_width) + "x" + std::to_string(cfg_.camera_height)});
+        if (cfg_.camera_enable) m.vehicle_kv.push_back({"Camera", std::to_string(cfg_.camera_width) + "x" + std::to_string(cfg_.camera_height)});
         m.vehicle_kv.push_back({"CPU", mc >= 0 ? std::to_string((mc + 500) / 1000) + " \xc2\xb0" "C" : "?"});
         m.vehicle_kv.push_back({"Phone", split_hold_ ? "Waiting for layout" : phone_session_ ? "Session up" : "No session"});
         s << "   Home Wi-Fi " << (m.home_wifi.empty() ? "off" : m.home_wifi);
@@ -506,6 +509,9 @@ void UiController::reshapeTickLocked(int64_t now) {      // the phone never answ
     }
 }
 void UiController::applyLayoutOnlyLocked() {
+    if (!cfg_.camera_enable) {                             // a saved, scripted or gear-driven camera mode has nothing to show: always Android Auto
+        for (Mode* md : {&mode_, &prev_mode_}) if (*md == Mode::FullCam || *md == Mode::Pip || *md == Mode::Split) *md = Mode::FullAA;
+    }
     Mode m = mode_; Prefs p = prefs_; bool ph = phone_ && !(m == Mode::Split && (split_drag_ || split_hold_)), cam = camera_ && !(m == Mode::Split && split_drag_);   // Split drag: both panes are placeholders while the finger is down (the camera is resized ONCE, on release); the phone pane stays a placeholder until the phone has laid out for the final size
     if (split_drag_ && m == Mode::Split) p.split_ratio = std::clamp(split_frac_, 0.25, 0.75);
     if (zone_edit_) { m = Mode::FullCam; p.roi = Roi(); p.cam_zoom = 1.0; p.cam_fill = false; ph = false; cam = true; }   // show the whole camera frame while drawing the zone

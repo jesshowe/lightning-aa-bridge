@@ -29,6 +29,8 @@ static void decodeTests() {
     CHK(decode(0x7E4, 0x4845, {0x64}, s, t) && std::abs(s.soc_disp.v - 50.0) < 1e-6, "4845 soc_disp 0x64(100)/2 -> 50.0 %");
     CHK(decode(0x7E4, 0x4848, {0x27, 0x10}, s, t) && std::abs(s.energy_kwh.v - 20.0) < 1e-6, "4848 energy_kwh 0x2710(10000)/500 -> 20.0 kWh");
     CHK(decode(0x7E4, 0x490C, {0xC7}, s, t) && std::abs(s.soh.v - 99.5) < 1e-6, "490C soh 0xC7(199)/2 -> 99.5 %");
+    CHK(std::abs(healthFromCapacity(401.4, 408.0) - 98.38) < 0.01, "capacity health 401.4 of 408 Ah -> 98.4 %");
+    CHK(healthFromCapacity(305, 408) == 0 && healthFromCapacity(401.4, 0) == 0 && healthFromCapacity(0, 408) == 0, "capacity health unknown: other pack size / no new figure / no reading");
     CHK(decode(0x7E4, 0x485C, {0x03, 0xE8}, s, t) && std::abs(s.cap_ah.v - 100.0) < 1e-6, "485C cap_ah 0x03E8(1000)/10 -> 100.0 Ah");
     CHK(decode(0x7E4, 0x485D, {0x00, 0x05}, s, t) && std::abs(s.throughput_ah.v - 50.0) < 1e-6, "485D throughput_ah 0x0005(5)*10 -> 50.0 Ah");
     CHK(decode(0x7E4, 0x4840, {0x0F, 0xA0}, s, t) && std::abs(s.mod_v_min.v - 4.00) < 1e-6, "4840 mod_v_min 0x0FA0(4000)/1000 -> 4.00 V");
@@ -57,6 +59,15 @@ static void decodeTests() {
     CHK(decode(0x7E2, 0x485E, {0x5D, 0xC0}, s, t) && std::abs(s.evse_v.v - 240.0) < 1e-6, "485E EVSE voltage 0x5DC0/100 -> 240 V");
     s.now_ms = t; CHK(decode(0x7E4, 0x484F, {0x05}, s, t) && s.plugged() && s.charging(), "484F CHARGING -> plugged + charging");
     CHK(decode(0x7E4, 0x484F, {0x00}, s, t) && !s.plugged(), "484F NOT_READY -> not plugged");
+    {   // Mach-E plugged in but not charging (seen on the vehicle): NOT_READY, proximity non-zero, no pilot, 0 V, placeholders in place of readings
+        Snapshot m; m.now_ms = t;
+        decode(0x7E4, 0x484F, {0x00}, m, t); decode(0x7E2, 0x4862, {0x01}, m, t); decode(0x7E2, 0x4861, {0x00}, m, t); decode(0x7E2, 0x485E, {0x00, 0x00}, m, t);
+        CHK(m.plugged() && !m.charging(), "cable in, charger idle (NOT_READY, no pilot, 0 V) -> plugged, not charging");
+        decode(0x7E2, 0xDD04, {40}, m, t); decode(0x7E2, 0x4888, {40}, m, t); decode(0x7E2, 0x48C4, {0x7F, 0xFE}, m, t);
+        CHK(!m.t_int.ok && !m.coupler_ac_c.ok && !m.chg_out_kw_max.ok, "0 C / 1638.3 kW placeholders are not shown as readings");
+        decode(0x7E2, 0xDD04, {42}, m, t); decode(0x7E2, 0xDD04, {40}, m, t);
+        CHK(m.t_int.ok && m.t_int.v == 0, "a real 0 C, after another value, is kept");
+    }
     CHK(decode(0x726, 0x402B, {0x7F}, s, t) && std::abs(s.lv_a.v - 0.0) < 1e-6, "402B lv_a 0x7F(127)-127 -> 0.0 A");
     CHK(decode(0x726, 0x4028, {0x50}, s, t) && std::abs(s.lv_soc.v - 80.0) < 1e-6, "4028 lv_soc 0x50(80) -> 80 %");
     CHK(decode(0x726, 0x4027, {0x00, 0x02}, s, t) && std::abs(s.lv_age_h.v - 48.0) < 1e-6, "4027 lv_age_h 0x0002(2)*24 -> 48 h");

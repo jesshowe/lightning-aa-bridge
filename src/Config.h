@@ -18,7 +18,7 @@ struct Config {
 
     // USB gadget
     std::string usb_gadget_dir = "/sys/kernel/config/usb_gadget/aa_bridge";
-    std::string udc_name       = "fe980000.usb";  // Pi 4 UDC
+    std::string udc_name       = "fe980000.usb";  // USB device controller: Pi 4 = fe980000.usb, Pi 5 = 1000480000.usb; if it does not exist, the only one in /sys/class/udc is used
     std::string usb_ffs_mount  = "/dev/usb-ffs/accessory"; // must match UsbGadget.h
     // 0 = present AOA accessory PID (18d1:2d00) immediately from boot.
     // 1 = present a default phone identity (18d1:4ee1) first, wait for the
@@ -64,9 +64,12 @@ struct Config {
     // STAGED (default 0 = not shown): a "precondition battery for fast charging" toggle on the pill. Nothing is sent to the vehicle yet - the real trigger message has to be
     // captured from Google Maps first. With 1 the button appears and its on/off state is tracked and logged.
     bool precondition_button   = false;
+    bool camera_enable         = true;    // 0 = no camera at all: no camera / window / split buttons or settings, and no camera branch in the video pipeline
     bool obd_enable            = false;   // OBD-II poller (vLinker FS on USB serial) + the Energy page in the strip (beta)
     std::string obd_port;                 // serial device; empty = first /dev/serial/by-id/*
     int  obd_baud              = 115200;
+    double obd_new_ah_lightning = 408.0;  // pack capacity when new (Ah), for the second Battery health figure = measured capacity / this. 408 = 131 kWh Lightning pack (batterydesign.net); set your own for another pack, 0 = off
+    double obd_new_ah_mache     = 0.0;    // ... Mach-E: no reliable published figure, so off until set (e.g. the Capacity the Energy page showed when the car was new)
     bool obd_log_raw           = false;   // log every request/reply (first drive)
     // Truck-silence watchdog: Sync 4 can stop talking while the USB link stays "configured" (truck 29: engine start, 104 s of silence, never recovered). After this many seconds
     // without ANY frame from the truck the session ends and the USB gadget is re-attached (as if the cable were unplugged and replugged). 0 = off.
@@ -203,6 +206,7 @@ struct Config {
             if (key == "ap_ssid")           c.ap_ssid = val;
             else if (key == "ap_password")  c.ap_password = val;
             else if (key == "ap_iface")     c.ap_iface = val;
+            else if (key == "udc_name")     c.udc_name = val;
             else if (key == "bt_name")      c.bt_name = val;
             else if (key == "visible_x")    c.visible_x = std::stoi(val);
             else if (key == "visible_y")    c.visible_y = std::stoi(val);
@@ -213,6 +217,7 @@ struct Config {
             else if (key == "calib")        c.calib = (val == "1" || val == "true");
             else if (key == "bt_bootstrap") c.bt_bootstrap = (val == "1" || val == "true");
             else if (key == "camera_rtsp")  c.camera_rtsp = val;
+            else if (key == "camera_enable") c.camera_enable = (val == "1" || val == "true");
             else if (key == "camera_overlay_x") c.camera_overlay_x = std::stoi(val);
             else if (key == "camera_overlay_y") c.camera_overlay_y = std::stoi(val);
             else if (key == "camera_overlay_w") c.camera_overlay_w = std::stoi(val);
@@ -241,6 +246,8 @@ struct Config {
             else if (key == "obd_enable") c.obd_enable = (val == "1" || val == "true");
             else if (key == "obd_port") c.obd_port = val;
             else if (key == "obd_baud") c.obd_baud = std::stoi(val);
+            else if (key == "obd_new_ah_lightning") c.obd_new_ah_lightning = std::stod(val);
+            else if (key == "obd_new_ah_mache") c.obd_new_ah_mache = std::stod(val);
             else if (key == "obd_log_raw") c.obd_log_raw = (val == "1" || val == "true");
             else if (key == "truck_silence_s") c.truck_silence_s = std::stoi(val);
             else if (key == "pip_corners") c.pip_corners = (val == "1" || val == "true");
@@ -341,6 +348,7 @@ struct Config {
             else if (key == "md_ca")        c.md_ca = val;
             } catch (const std::exception& e) { std::cerr << "[Config] ignoring '" << key << "=" << val << "': " << e.what() << " (default kept)" << std::endl; }
         }
+        if (!c.camera_enable) { c.camera_rtsp.clear(); c.camera_device.clear(); c.camera_udp_port = 0; c.camera_test = false; }   // no source = no camera branch in the pipeline
         return c;
     }
 };

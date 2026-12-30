@@ -48,6 +48,11 @@ const char* vehicleName(int v) {
         default:            return "Unknown EV";
     }
 }
+double healthFromCapacity(double cap_ah, double new_ah) {
+    if (cap_ah <= 0 || new_ah <= 0) return 0;
+    const double pct = cap_ah / new_ah * 100.0;
+    return pct >= 80.0 && pct <= 105.0 ? pct : 0;
+}
 int vehicleFromVin(const std::string& vin) {
     if (vin.size() < 3) return VEH_UNKNOWN;
     const std::string wmi = vin.substr(0, 3);
@@ -84,6 +89,9 @@ bool Snapshot::preconditioning() const {
 // ---- decode(): pure function, payload = bytes AFTER the 0x62 + 2-byte DID echo -------------------------------------
 bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, Snapshot& s, int64_t now_ms) {
     auto set = [&](Field& f, double v) { f.v = v; f.at_ms = now_ms; f.ok = true; };
+    // u8-40 temperature. Raw 40 (0 C) is also what a module sends when it has NO reading (Mach-E: cabin, coupler), and it never changes then: it is only
+    // believed after another value was seen. 0xFE/0xFF = invalid.
+    auto temp40 = [&](Field& f) { const uint8_t raw = payload[0]; if (raw >= 0xFE || (raw == 40 && !f.ok)) return; set(f, (double)raw - 40); };
     auto u16 = [&](size_t i) -> int { return (payload[i] << 8) | payload[i + 1]; };
     if (module == 0x7E4) {
         switch (did) {
@@ -136,19 +144,19 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
         if (did == 0x4836) { if (payload.size() < 1) return false; set(s.dcdc_out_a, (double)payload[0]); return true; }
         return false;
     } else if (module == 0x7E2) {
-        if (did == 0xDD05) { if (payload.size() < 1) return false; set(s.t_ext, (double)payload[0] - 40); return true; }
-        if (did == 0xDD04) { if (payload.size() < 1) return false; set(s.t_int, (double)payload[0] - 40); return true; }
+        if (did == 0xDD05) { if (payload.size() < 1) return false; temp40(s.t_ext); return true; }
+        if (did == 0xDD04) { if (payload.size() < 1) return false; temp40(s.t_int); return true; }
         switch (did) {
             case 0x485E: if (payload.size() < 2) return false; set(s.evse_v, u16(0) / 100.0); return true;
             case 0x485F: if (payload.size() < 1) return false; set(s.evse_a, (double)payload[0]); return true;
             case 0x4860: if (payload.size() < 1) return false; set(s.evse_hz, payload[0] / 2.0); return true;
             case 0x4861: if (payload.size() < 1) return false; set(s.pilot_duty, payload[0] / 2.0); return true;
             case 0x484A: if (payload.size() < 2) return false; set(s.chg_out_v, u16(0) / 100.0); return true;
-            case 0x48C4: if (payload.size() < 2) return false; set(s.chg_out_kw_max, u16(0) / 20.0); return true;
+            case 0x48C4: if (payload.size() < 2) return false; if (u16(0) < 0x7FFE) set(s.chg_out_kw_max, u16(0) / 20.0); return true;
             case 0x484E: if (payload.size() < 2) return false; set(s.chg_in_kw_avail, u16(0) / 200.0); return true;
-            case 0x4888: if (payload.size() < 1) return false; set(s.coupler_ac_c, (double)payload[0] - 40); return true;
-            case 0x4897: if (payload.size() < 1) return false; set(s.coupler_dc1_c, (double)payload[0] - 40); return true;
-            case 0x48A4: if (payload.size() < 1) return false; set(s.coupler_dc3_c, (double)payload[0] - 40); return true;
+            case 0x4888: if (payload.size() < 1) return false; temp40(s.coupler_ac_c); return true;
+            case 0x4897: if (payload.size() < 1) return false; temp40(s.coupler_dc1_c); return true;
+            case 0x48A4: if (payload.size() < 1) return false; temp40(s.coupler_dc3_c); return true;
             case 0x489E: if (payload.size() < 1) return false; set(s.dc_status, payload[0]); return true;
             case 0x4862: if (payload.size() < 1) return false; set(s.prox_status, payload[0]); return true;
             case 0x484D: if (payload.size() < 1) return false; set(s.charger_status, payload[0]); return true;

@@ -59,6 +59,7 @@ struct Model {
     bool moving = false;                  // informational only (no lock): vehicle speed state
     Rect cam_view;                        // where the full (un-cropped) camera frame is shown during zone editing
     bool corner_restore = false;          // the video path copies the phone's pixels into the rounded corners over a live phone: no dark fill needed
+    bool camera_feature = true;           // config camera_enable: false hides every camera control (camera, window, split)
     bool pip_corners = false;             // cover the square corners of the live camera PiP with the splash (or a dark fill) so it looks rounded (overlay only: no video-path cost)
     bool pip_dragging = false;            // PiP being dragged: no corner covers (they would trail behind the video; they are drawn again on drop)
     bool base_art = false;                // the Android Auto splash is the video base layer (not painted here, no hole for the camera)
